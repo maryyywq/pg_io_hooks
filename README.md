@@ -1,6 +1,8 @@
 # pg_io_hooks
 
 [![CI](https://github.com/maryyywq/pg_io_hooks/actions/workflows/ci.yml/badge.svg)](https://github.com/maryyywq/pg_io_hooks/actions/workflows/ci.yml)
+[![pgext.cloud](https://img.shields.io/badge/pgext.cloud-pg__io__hooks-336791)](https://pgext.cloud/pkg/pg_io_hooks)
+[![License: PostgreSQL](https://img.shields.io/badge/license-PostgreSQL-blue)](LICENSE)
 
 Storage I/O transformation hooks for PostgreSQL 17, 18 and 19, and prototype
 extensions built on top of them.
