@@ -63,20 +63,21 @@ it for every version.
 | `test_smgr_hooks`, `t/002_events.pl` | 6 | the notification hooks (create, zeroextend, sync, truncate, unlink) are called |
 | `test_smgr_hooks`, `t/003_read_errors.pl` | 3 / 12 | a failure reported by the read hook fails the read with an error, and the data is read again once the hook succeeds; on 18 and 19 for each `io_method` (17 / 18 and 19) |
 | `pg_io_audit`, `t/001_audit.pl` | 15 | counters, trace, reset and privileges |
-| `pg_page_crypt`, `t/001_crypt.pl` | 32 | conversion in both directions, reading and writing, crash recovery, unlogged relations, `VACUUM FULL`, `CLUSTER`, `REINDEX`, `CREATE DATABASE`, wrong key, missing conversion, refusing clusters without checksums |
+| `pg_page_crypt`, `t/001_crypt.pl` | 36 | conversion in both directions, reading and writing, crash recovery, unlogged relations, `VACUUM FULL`, `CLUSTER`, `REINDEX`, `CREATE DATABASE`, wrong key, missing conversion, unfinished conversion, refusing clusters without checksums |
 | `pg_page_crypt`, `t/002_replication.pl` | 12 | base backup, standby from the backup, WAL replay through the hooks, standby crash, promotion, start without a key |
-| `pg_page_crypt`, `t/003_tool.pl` | 19 | the conversion tool with a shared catalog rewritten before the conversion, with tablespaces (and another server version's directory in the same location, which must stay untouched), with a data directory path that contains a quote; `ALTER TABLE` / `ALTER DATABASE ... SET TABLESPACE` on encrypted data |
+| `pg_page_crypt`, `t/003_tool.pl` | 27 | the conversion tool with a shared catalog rewritten before the conversion, with tablespaces (and another server version's directory in the same location, which must stay untouched), with a data directory path that contains a quote; refusing to start, without changing anything, if a tablespace is not available or a file has a partial block; `ALTER TABLE` / `ALTER DATABASE ... SET TABLESPACE` on encrypted data |
 | `pg_page_crypt`, `t/004_rewind.pl` | 22 | `pg_rewind` of a failed-over primary that has changes of its own, from the data directory and from a running server of the new primary; the rewound server has the data of the new primary, stores it encrypted and continues as its standby |
 | `pg_page_crypt`, `t/005_crash_under_load.pl` | 15 | four crashes (`kill -9` of a backend, immediate shutdown) during a `pgbench` write workload with data much larger than shared buffers; after each, the `pgbench` balances agree and `amcheck` finds no problems |
+| `pg_page_crypt`, `t/006_checksums.pl` | 21 | data checksums disabled with `pg_checksums` before and after the conversion: the server refuses to start with the right hint, and following it loses no data; `pg_basebackup` reports false checksum failures for encrypted pages, and works with `--no-verify-checksums` |
 | `tests/hook_chain`, `t/001_chain.pl` | 22 | `pg_io_audit` and `pg_page_crypt` together, in both load orders |
 
 In total, per run of `scripts/run-tests.sh`:
 
 | PostgreSQL | Regression suite | Other checks | Total |
 |------------|-----------------:|-------------:|------:|
-| 17 | 229 | 156 | 385 |
-| 18 | 235 | 3 × 165 (`sync`, `worker`, `io_uring`) | 730 |
-| 19 | 243 | 3 × 165 (`sync`, `worker`, `io_uring`) | 738 |
+| 17 | 229 | 189 | 418 |
+| 18 | 235 | 3 × 198 (`sync`, `worker`, `io_uring`) | 829 |
+| 19 | 243 | 3 × 198 (`sync`, `worker`, `io_uring`) | 837 |
 
 The upgrade test runs separately (see below) and has 14 checks for each
 pair of versions.
@@ -108,8 +109,9 @@ PostgreSQL, applying the patches), with debug builds (assertions enabled).
   `amcheck`, which the crash, rewind and upgrade tests use to check the
   structure of heap and B-tree pages, in addition to comparing data.
 - **Direct tools.** Running `pg_basebackup` against an encrypted cluster
-  works (checked by the replication test). `pg_checksums` reports all
-  encrypted blocks as bad; this was checked by hand and is documented in
+  works (checked by the replication test), apart from false checksum failures
+  (see `t/006_checksums.pl`). `pg_checksums --check` reports all encrypted
+  blocks as bad; this was checked by hand and is documented in
   [limitations.md](limitations.md), not asserted in a test.
 
 ## Not covered yet

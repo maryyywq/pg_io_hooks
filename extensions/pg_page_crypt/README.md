@@ -72,7 +72,9 @@ refuses to start, and nothing is lost yet: run
 `pg_checksums --enable`, then `pg_page_crypt_convert --encrypt`.
 
 The tool needs `pg_controldata` in `PATH`, and refuses to run if the server
-is running or was not shut down cleanly.
+is running or was not shut down cleanly. Before it changes anything, it
+checks all files, and stops if one cannot be converted or if a tablespace is
+not available (for example because its file system is not mounted).
 
 ## Example
 
