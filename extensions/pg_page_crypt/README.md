@@ -145,8 +145,10 @@ $ grep -a -c 'card 5500' $PGDATA/base/5/16384
     failure, and `pg_checksums --enable` damages the encrypted files (see
     [Setup](#setup)).
   - `pg_basebackup` works and its copy contains the state file, so a standby
-    or restored copy needs the same module and key. It does not report
-    errors for encrypted pages, but it cannot verify them either.
+    or restored copy needs the same module and key. Use it with
+    `--no-verify-checksums`: it cannot verify encrypted pages, and on a
+    large cluster it can report false checksum failures (see
+    [docs/limitations.md](../../docs/limitations.md#pg_basebackup-and-checksums)).
   - `pg_rewind` works: it copies blocks of the same relation files and
     block numbers, which the same key decrypts. The rewound server needs
     the same module and key, as a standby does.
@@ -176,7 +178,8 @@ runs the TAP tests against the installed server and module:
   directory and from a running server of the new primary;
 - `t/005_crash_under_load.pl`: crashes during a `pgbench` write workload,
   checked with the `pgbench` balances and `amcheck`;
-- `t/006_checksums.pl`: checksums disabled before and after the conversion.
+- `t/006_checksums.pl`: checksums disabled before and after the conversion,
+  and false checksum failures of `pg_basebackup`.
 
 The upgrade test is in [`tests/upgrade`](../../tests/upgrade), because it
 needs two PostgreSQL versions.
