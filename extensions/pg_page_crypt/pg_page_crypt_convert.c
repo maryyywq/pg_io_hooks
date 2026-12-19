@@ -502,6 +502,22 @@ convert_cluster(const char *pgdata)
 }
 
 /*
+ * Flush a directory, so that files created, renamed or removed in it stay
+ * that way after a power failure.
+ */
+static void
+fsync_dir(const char *dir)
+{
+	int			fd = open(dir, O_RDONLY | O_DIRECTORY);
+
+	if (fd < 0)
+		fatal("could not open directory \"%s\": %s", dir, strerror(errno));
+	if (fsync(fd) != 0)
+		fatal("could not fsync directory \"%s\": %s", dir, strerror(errno));
+	close(fd);
+}
+
+/*
  * Write the state file: "encrypted <fingerprint of the key>".  It is written
  * to a temporary file, flushed and renamed, so the extension never sees a
  * half-written file.
@@ -625,12 +641,16 @@ main(int argc, char **argv)
 	 * ---- Conversion ----
 	 *
 	 * Create the marker first: from here on the cluster is in a mixed state
-	 * until we finish, and the server must not start on it.
+	 * until we finish, and the server must not start on it.  It has to be on
+	 * disk before the first file changes; otherwise a power failure could
+	 * lose the marker but keep some of the converted blocks.
 	 */
 	f = fopen(converting_path, "w");
 	if (f == NULL)
 		fatal("could not create \"%s\": %s", converting_path, strerror(errno));
-	fclose(f);
+	if (fsync(fileno(f)) != 0 || fclose(f) != 0)
+		fatal("could not write \"%s\": %s", converting_path, strerror(errno));
+	fsync_dir(pgdata);
 
 	convert_cluster(pgdata);
 
@@ -638,14 +658,17 @@ main(int argc, char **argv)
 	 * ---- Finish ----
 	 *
 	 * Record the new state first and remove the marker last, so that an
-	 * interruption in between never looks like a finished conversion.
+	 * interruption in between never looks like a finished conversion.  The
+	 * directory is flushed after each step to keep that order on disk.
 	 */
 	if (do_encrypt)
 		write_state_file(state_path, fp);
 	else if (unlink(state_path) != 0)
 		fatal("could not remove \"%s\": %s", state_path, strerror(errno));
+	fsync_dir(pgdata);
 	if (unlink(converting_path) != 0)
 		fatal("could not remove \"%s\": %s", converting_path, strerror(errno));
+	fsync_dir(pgdata);
 
 	printf("%s: %llu files, %llu blocks %s\n", progname,
 		   (unsigned long long) files_done, (unsigned long long) blocks_done,
