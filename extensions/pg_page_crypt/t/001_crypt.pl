@@ -117,6 +117,16 @@ command_fails(['pg_page_crypt_convert', '--decrypt', '-D', $datadir, '--key-file
 	'the tool refuses a running cluster');
 $node->stop;
 
+# The marker of an interrupted conversion stops the tool and the server.
+my $converting = "$datadir/pg_page_crypt.converting";
+append_to_file($converting, '');
+command_fails_like(['pg_page_crypt_convert', '--decrypt', '-D', $datadir, '--key-file', $key],
+	qr/an earlier conversion did not finish/, 'the tool refuses a partly converted cluster');
+ok(!$node->start(fail_ok => 1), 'the server refuses to start on a partly converted cluster');
+like(slurp_file($node->logfile), qr/an earlier conversion of this cluster did not finish/,
+	'the error mentions the unfinished conversion');
+unlink $converting or die "could not remove $converting: $!";
+
 # Without the module the encrypted pages are rejected.
 my $saved = slurp_file("$datadir/postgresql.conf");
 $node->append_conf('postgresql.conf', "shared_preload_libraries = ''");
@@ -125,18 +135,6 @@ my ($ret, $out, $err) = $node->psql('postgres', 'SELECT count(*) FROM t');
 isnt($ret, 0, 'encrypted data cannot be read without the module');
 like($err, qr/invalid page|page verification failed|could not read/, 'the failure is a bad page');
 $node->stop;
-
-# The marker of an interrupted conversion stops the tool and the server.
-my $converting = "$datadir/pg_page_crypt.converting";
-append_to_file($converting, '');
-command_fails_like(['pg_page_crypt_convert', '--decrypt', '-D', $datadir, '--key-file', $key],
-	qr/an earlier conversion did not finish/, 'the tool refuses a partly converted cluster');
-$node->append_conf('postgresql.conf', "shared_preload_libraries = 'pg_page_crypt'");
-ok(!$node->start(fail_ok => 1), 'the server refuses to start on a partly converted cluster');
-like(slurp_file($node->logfile), qr/an earlier conversion of this cluster did not finish/,
-	'the error mentions the unfinished conversion');
-$node->append_conf('postgresql.conf', "shared_preload_libraries = ''");
-unlink $converting or die "could not remove $converting: $!";
 
 # Decrypt: the cluster is plain again.
 command_fails(['pg_page_crypt_convert', '--decrypt', '-D', $datadir, '--key-file', $other_key],
