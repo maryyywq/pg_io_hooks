@@ -3,4 +3,5 @@ AuditOp
 AuditState
 AuditTraceEntry
 PageCipher
+PageCryptState
 RelFileFunc

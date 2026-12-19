@@ -40,10 +40,12 @@
  * Only standard headers and pg_config.h are used here, so that this file
  * compiles both inside the server and in the stand-alone conversion tool.
  */
+#include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <openssl/evp.h>
 
@@ -70,6 +72,19 @@
  */
 #define PAGE_CRYPT_STATE_FILE "pg_page_crypt.state"
 #define PAGE_CRYPT_CONVERTING_FILE "pg_page_crypt.converting"
+
+/* The state file has one line: this prefix and the fingerprint of the key */
+#define PAGE_CRYPT_STATE_PREFIX "encrypted "
+
+/* State of a cluster, see page_crypt_read_state() */
+typedef enum PageCryptState
+{
+	PAGE_CRYPT_PLAINTEXT,		/* not converted */
+	PAGE_CRYPT_ENCRYPTED,		/* converted */
+	PAGE_CRYPT_UNFINISHED,		/* a conversion was interrupted */
+	PAGE_CRYPT_UNRECOGNIZED,	/* the state file has unexpected contents */
+	PAGE_CRYPT_READ_ERROR		/* could not find out, see errno */
+} PageCryptState;
 
 /*
  * Two OpenSSL contexts, one per direction, each initialized with the key
@@ -240,6 +255,45 @@ page_cipher_fingerprint(const unsigned char *key, char *hex)
 	for (int i = 0; i < 8; i++)
 		snprintf(hex + 2 * i, 3, "%02x", md[i]);
 	return true;
+}
+
+/*
+ * Find out the state of the cluster in "pgdata" from the files described at
+ * PAGE_CRYPT_STATE_FILE.  The marker of an interrupted conversion comes
+ * first, because the state file says nothing about such a cluster.  For
+ * PAGE_CRYPT_ENCRYPTED, the fingerprint of the key is stored in "hex"
+ * (PAGE_CIPHER_FP_LEN bytes), otherwise an empty string.
+ */
+static inline PageCryptState
+page_crypt_read_state(const char *pgdata, char *hex)
+{
+	const size_t prefix_len = strlen(PAGE_CRYPT_STATE_PREFIX);
+	char		path[4096];
+	char		line[128];
+	FILE	   *f;
+
+	hex[0] = '\0';
+
+	snprintf(path, sizeof(path), "%s/%s", pgdata, PAGE_CRYPT_CONVERTING_FILE);
+	if (access(path, F_OK) == 0)
+		return PAGE_CRYPT_UNFINISHED;
+	if (errno != ENOENT)
+		return PAGE_CRYPT_READ_ERROR;
+
+	snprintf(path, sizeof(path), "%s/%s", pgdata, PAGE_CRYPT_STATE_FILE);
+	f = fopen(path, "r");
+	if (f == NULL)
+		return errno == ENOENT ? PAGE_CRYPT_PLAINTEXT : PAGE_CRYPT_READ_ERROR;
+	if (fgets(line, sizeof(line), f) == NULL)
+		line[0] = '\0';
+	fclose(f);
+
+	line[strcspn(line, "\n")] = '\0';
+	if (strncmp(line, PAGE_CRYPT_STATE_PREFIX, prefix_len) != 0 ||
+		strlen(line + prefix_len) != PAGE_CIPHER_FP_LEN - 1)
+		return PAGE_CRYPT_UNRECOGNIZED;
+	memcpy(hex, line + prefix_len, PAGE_CIPHER_FP_LEN);
+	return PAGE_CRYPT_ENCRYPTED;
 }
 
 #endif							/* PAGE_CIPHER_H */

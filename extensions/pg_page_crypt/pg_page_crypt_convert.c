@@ -553,7 +553,7 @@ write_state_file(const char *path, const char *fp)
 	f = fopen(tmp, "w");
 	if (f == NULL)
 		fatal("could not create \"%s\": %s", tmp, strerror(errno));
-	fprintf(f, "encrypted %s\n", fp);
+	fprintf(f, "%s%s\n", PAGE_CRYPT_STATE_PREFIX, fp);
 	if (fflush(f) != 0 || fsync(fileno(f)) != 0 || fclose(f) != 0)
 		fatal("could not write \"%s\": %s", tmp, strerror(errno));
 	if (rename(tmp, path) != 0)
@@ -581,6 +581,8 @@ main(int argc, char **argv)
 	char		state_path[MAXPATH];
 	char		converting_path[MAXPATH];
 	char		line[128];
+	char		cluster_fp[PAGE_CIPHER_FP_LEN];
+	PageCryptState state;
 	bool		checksums;
 
 	/* ---- Command line ---- */
@@ -634,18 +636,23 @@ main(int argc, char **argv)
 
 	snprintf(state_path, sizeof(state_path), "%s/%s", pgdata, PAGE_CRYPT_STATE_FILE);
 	snprintf(converting_path, sizeof(converting_path), "%s/%s", pgdata, PAGE_CRYPT_CONVERTING_FILE);
-	if (file_exists(converting_path))
+	state = page_crypt_read_state(pgdata, cluster_fp);
+	if (state == PAGE_CRYPT_READ_ERROR)
+		fatal("could not read the conversion state in \"%s\": %s", pgdata, strerror(errno));
+	if (state == PAGE_CRYPT_UNFINISHED)
 		fatal("an earlier conversion did not finish (found \"%s\"); restore the cluster from a backup",
 			  converting_path);
+	if (state == PAGE_CRYPT_UNRECOGNIZED)
+		fatal("unrecognized contents of \"%s\"", state_path);
 
 	if (do_encrypt)
 	{
 		/* Encrypting twice would turn ciphertext into something else. */
-		if (file_exists(state_path))
+		if (state == PAGE_CRYPT_ENCRYPTED)
 			fatal("the cluster is already encrypted (found \"%s\")", state_path);
 
 		/*
-		 * Checked only after the state file: enabling checksums is the right
+		 * Checked only after the state: enabling checksums is the right
 		 * advice for a plaintext cluster, but damages an encrypted one.
 		 */
 		if (!checksums)
@@ -659,9 +666,9 @@ main(int argc, char **argv)
 		 * conversion, decrypting is the way to enable them again, because
 		 * pg_checksums must not write to encrypted files.
 		 */
-		if (!read_first_line(state_path, line, sizeof(line)))
+		if (state == PAGE_CRYPT_PLAINTEXT)
 			fatal("the cluster is not encrypted (\"%s\" is missing)", state_path);
-		if (strncmp(line, "encrypted ", 10) != 0 || strncmp(line + 10, fp, PAGE_CIPHER_FP_LEN - 1) != 0)
+		if (strcmp(cluster_fp, fp) != 0)
 			fatal("the key does not match the key this cluster was encrypted with");
 	}
 

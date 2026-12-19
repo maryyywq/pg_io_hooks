@@ -286,77 +286,77 @@ load_key(unsigned char *key)
 }
 
 /*
- * Check that the cluster in PGDATA was converted, and with the same key as
- * the one we have loaded.  Every failure here stops the server at startup;
- * running with the wrong key would only produce garbage pages.
+ * Check the state of the cluster in PGDATA, before the key is loaded.  Every
+ * failure here and in check_key() stops the server at startup; running with
+ * files in the wrong form or with the wrong key would only produce garbage
+ * pages.  On success the cluster is encrypted, and "fp" is set to the
+ * fingerprint of the key it was encrypted with.
+ *
+ * The order matters.  An interrupted conversion comes first, because nothing
+ * but a backup helps then.  If data checksums are disabled, the obvious
+ * reaction, "pg_checksums --enable", is right for a plaintext cluster, but on
+ * an encrypted one it overwrites two bytes of ciphertext in every block and
+ * makes the data unreadable; so the hint depends on the state.
  */
 static void
-check_state(const unsigned char *key)
+check_state(char *fp)
 {
-	char		path[MAXPGPATH];
-	char		line[128];
-	char		fp[PAGE_CIPHER_FP_LEN];
-	FILE	   *f;
+	PageCryptState state = page_crypt_read_state(DataDir, fp);
 
-	/* An interrupted conversion leaves files in a mixed state. */
-	snprintf(path, sizeof(path), "%s/%s", DataDir, PAGE_CRYPT_CONVERTING_FILE);
-	if (access(path, F_OK) == 0)
+	if (state == PAGE_CRYPT_READ_ERROR)
+		ereport(ERROR,
+				(errcode_for_file_access(),
+				 errmsg("pg_page_crypt: could not read the conversion state in \"%s\": %m",
+						DataDir)));
+	if (state == PAGE_CRYPT_UNFINISHED)
 		ereport(ERROR,
 				(errmsg("pg_page_crypt: an earlier conversion of this cluster did not finish"),
 				 errhint("Restore the cluster from a backup; \"%s\" is left over from the interrupted run.",
 						 PAGE_CRYPT_CONVERTING_FILE)));
-
-	/* The state file is written by pg_page_crypt_convert --encrypt. */
-	snprintf(path, sizeof(path), "%s/%s", DataDir, PAGE_CRYPT_STATE_FILE);
-	f = AllocateFile(path, "r");
-	if (f == NULL)
-	{
-		if (errno == ENOENT)
-			ereport(ERROR,
-					(errmsg("pg_page_crypt: this cluster has not been converted"),
-					 errhint("Stop the server and run pg_page_crypt_convert --encrypt first.")));
+	if (state == PAGE_CRYPT_UNRECOGNIZED)
 		ereport(ERROR,
-				(errcode_for_file_access(),
-				 errmsg("pg_page_crypt: could not open \"%s\": %m", path)));
+				(errmsg("pg_page_crypt: unrecognized contents of \"%s/%s\"",
+						DataDir, PAGE_CRYPT_STATE_FILE)));
+
+	/*
+	 * XTS gives no integrity protection, so corruption and a wrong key can
+	 * only be noticed through page checksums.  (pg_control has been read
+	 * before shared_preload_libraries is processed, so this is safe here.)
+	 */
+	if (!DataChecksumsEnabled())
+	{
+		if (state == PAGE_CRYPT_PLAINTEXT)
+			ereport(ERROR,
+					(errmsg("pg_page_crypt requires data checksums to be enabled in this cluster"),
+					 errhint("Run pg_checksums --enable and then pg_page_crypt_convert --encrypt.")));
+		ereport(ERROR,
+				(errmsg("pg_page_crypt requires data checksums to be enabled in this cluster"),
+				 errdetail("The cluster is encrypted, and pg_checksums --enable would damage the encrypted files."),
+				 errhint("Run pg_page_crypt_convert --decrypt, pg_checksums --enable and pg_page_crypt_convert --encrypt, in this order.")));
 	}
-	if (fgets(line, sizeof(line), f) == NULL)
-		line[0] = '\0';
-	FreeFile(f);
+
+	if (state == PAGE_CRYPT_PLAINTEXT)
+		ereport(ERROR,
+				(errmsg("pg_page_crypt: this cluster has not been converted"),
+				 errhint("Stop the server and run pg_page_crypt_convert --encrypt first.")));
+}
+
+/*
+ * Check that the key we have loaded is the one the cluster was encrypted with,
+ * given the fingerprint of that key.
+ */
+static void
+check_key(const unsigned char *key, const char *cluster_fp)
+{
+	char		fp[PAGE_CIPHER_FP_LEN];
 
 	if (!page_cipher_fingerprint(key, fp))
 		ereport(ERROR,
 				(errmsg("pg_page_crypt: could not compute the key fingerprint")));
-
-	/* The file has one line: "encrypted <fingerprint of the key>". */
-	if (strncmp(line, "encrypted ", 10) != 0)
-		ereport(ERROR,
-				(errmsg("pg_page_crypt: unrecognized contents of \"%s\"", path)));
-	if (strncmp(line + 10, fp, PAGE_CIPHER_FP_LEN - 1) != 0)
+	if (strcmp(cluster_fp, fp) != 0)
 		ereport(ERROR,
 				(errmsg("pg_page_crypt: the key in \"%s\" does not match the key this cluster was encrypted with",
 						key_file)));
-}
-
-/*
- * Stop the server because data checksums are disabled.  The obvious reaction,
- * "pg_checksums --enable", is right for a plaintext cluster, but on an
- * encrypted one it overwrites two bytes of ciphertext in every block and
- * makes the data unreadable.  So the hint depends on the state file.
- */
-static void
-report_no_checksums(void)
-{
-	char		path[MAXPGPATH];
-
-	snprintf(path, sizeof(path), "%s/%s", DataDir, PAGE_CRYPT_STATE_FILE);
-	if (access(path, F_OK) != 0 && errno == ENOENT)
-		ereport(ERROR,
-				(errmsg("pg_page_crypt requires data checksums to be enabled in this cluster"),
-				 errhint("Run pg_checksums --enable and then pg_page_crypt_convert --encrypt.")));
-	ereport(ERROR,
-			(errmsg("pg_page_crypt requires data checksums to be enabled in this cluster"),
-			 errdetail("The cluster is encrypted, and pg_checksums --enable would damage the encrypted files."),
-			 errhint("Run pg_page_crypt_convert --decrypt, pg_checksums --enable and pg_page_crypt_convert --encrypt, in this order.")));
 }
 
 /*
@@ -367,6 +367,7 @@ void
 _PG_init(void)
 {
 	unsigned char key[PAGE_CIPHER_KEY_LEN];
+	char		cluster_fp[PAGE_CIPHER_FP_LEN];
 
 	/*
 	 * The on-disk format depends on the hooks, so they must be active in
@@ -391,16 +392,9 @@ _PG_init(void)
 							   NULL, NULL, NULL);
 	MarkGUCPrefixReserved("pg_page_crypt");
 
-	/*
-	 * XTS gives no integrity protection, so corruption and a wrong key can
-	 * only be noticed through page checksums.  (pg_control has been read
-	 * before shared_preload_libraries is processed, so this is safe here.)
-	 */
-	if (!DataChecksumsEnabled())
-		report_no_checksums();
-
+	check_state(cluster_fp);
 	load_key(key);
-	check_state(key);
+	check_key(key, cluster_fp);
 
 	if (!page_cipher_init(&cipher, key))
 		ereport(ERROR,

@@ -50,6 +50,18 @@ like($log, qr/HINT:  Run pg_page_crypt_convert --decrypt, pg_checksums --enable/
 command_fails_like(['pg_page_crypt_convert', '--encrypt', '-D', $datadir, '--key-file', $key],
 	qr/already encrypted/, 'the tool does not suggest to enable checksums either');
 
+# An interrupted --decrypt in this situation: decrypting again is no longer
+# possible, so the server must not suggest it.
+my $converting = "$datadir/pg_page_crypt.converting";
+append_to_file($converting, '');
+$log_offset = -s $node->logfile;
+ok(!$node->start(fail_ok => 1), 'the server refuses a partly converted cluster without checksums');
+$log = slurp_file($node->logfile, $log_offset);
+like($log, qr/an earlier conversion of this cluster did not finish/,
+	'the error reports the unfinished conversion');
+unlike($log, qr/--decrypt/, 'and does not suggest to decrypt');
+unlink $converting or die "could not remove $converting: $!";
+
 # Follow the hint.
 command_ok(['pg_page_crypt_convert', '--decrypt', '-D', $datadir, '--key-file', $key],
 	'decrypt without checksums');
