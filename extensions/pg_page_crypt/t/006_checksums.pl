@@ -30,16 +30,16 @@ my $datadir = $node->data_dir;
 $node->stop;
 
 # ---- Checksums disabled in a plaintext cluster ----
-command_ok(['pg_checksums', '--disable', '-D', $datadir], 'disable checksums before the conversion');
+command_ok(['pg_checksums', '--no-sync', '--disable', '-D', $datadir], 'disable checksums before the conversion');
 $node->append_conf('postgresql.conf', $module_conf);
 ok(!$node->start(fail_ok => 1), 'the server refuses to start without checksums');
 like(slurp_file($node->logfile), qr/HINT:  Run pg_checksums --enable and then pg_page_crypt_convert --encrypt/,
 	'the hint for a plaintext cluster is to enable checksums');
-command_ok(['pg_checksums', '--enable', '-D', $datadir], 'enable checksums');
+command_ok(['pg_checksums', '--no-sync', '--enable', '-D', $datadir], 'enable checksums');
 command_ok(['pg_page_crypt_convert', '--encrypt', '-D', $datadir, '--key-file', $key], 'encrypt');
 
 # ---- Checksums disabled in an encrypted cluster ----
-command_ok(['pg_checksums', '--disable', '-D', $datadir], 'disable checksums after the conversion');
+command_ok(['pg_checksums', '--no-sync', '--disable', '-D', $datadir], 'disable checksums after the conversion');
 my $log_offset = -s $node->logfile;
 ok(!$node->start(fail_ok => 1), 'the server refuses to start again');
 my $log = slurp_file($node->logfile, $log_offset);
@@ -65,7 +65,7 @@ unlink $converting or die "could not remove $converting: $!";
 # Follow the hint.
 command_ok(['pg_page_crypt_convert', '--decrypt', '-D', $datadir, '--key-file', $key],
 	'decrypt without checksums');
-command_ok(['pg_checksums', '--enable', '-D', $datadir], 'enable checksums in the decrypted cluster');
+command_ok(['pg_checksums', '--no-sync', '--enable', '-D', $datadir], 'enable checksums in the decrypted cluster');
 command_ok(['pg_page_crypt_convert', '--encrypt', '-D', $datadir, '--key-file', $key],
 	'encrypt again');
 $node->start;
