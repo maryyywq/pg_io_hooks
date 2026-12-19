@@ -497,18 +497,45 @@ walk_cluster(const char *pgdata, RelFileFunc fn)
 
 /*
  * Flush a directory, so that files created, renamed or removed in it stay
- * that way after a power failure.
+ * that way after a power failure.  Returns false with errno set on failure.
+ * Some file systems do not support fsync on a directory; like the server
+ * (see fsync_fname_ext() in fd.c), ignore the errors that mean this.
  */
-static void
+static bool
 fsync_dir(const char *dir)
 {
 	int			fd = open(dir, O_RDONLY | O_DIRECTORY);
+	int			save_errno = 0;
 
 	if (fd < 0)
-		fatal("could not open directory \"%s\": %s", dir, strerror(errno));
-	if (fsync(fd) != 0)
-		fatal("could not fsync directory \"%s\": %s", dir, strerror(errno));
+		return false;
+	if (fsync(fd) != 0 && errno != EBADF && errno != EINVAL)
+		save_errno = errno;
 	close(fd);
+	errno = save_errno;
+	return save_errno == 0;
+}
+
+/*
+ * Create the marker file and make sure that it is on disk.  No relation file
+ * has been changed yet, so if this fails, remove the marker again: left
+ * behind, it would make an intact cluster look partly converted.
+ */
+static void
+create_marker(const char *path, const char *pgdata)
+{
+	int			fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+
+	if (fd < 0)
+		fatal("could not create \"%s\": %s", path, strerror(errno));
+	if (fsync(fd) != 0 || close(fd) != 0 || !fsync_dir(pgdata))
+	{
+		int			save_errno = errno;
+
+		unlink(path);
+		fatal("could not flush \"%s\" to disk: %s; the cluster was not changed",
+			  path, strerror(save_errno));
+	}
 }
 
 /*
@@ -555,7 +582,6 @@ main(int argc, char **argv)
 	char		converting_path[MAXPATH];
 	char		line[128];
 	bool		checksums;
-	FILE	   *f;
 
 	/* ---- Command line ---- */
 	while ((c = getopt_long(argc, argv, "D:k:?", long_options, NULL)) != -1)
@@ -650,12 +676,7 @@ main(int argc, char **argv)
 	 * disk before the first file changes; otherwise a power failure could
 	 * lose the marker but keep some of the converted blocks.
 	 */
-	f = fopen(converting_path, "w");
-	if (f == NULL)
-		fatal("could not create \"%s\": %s", converting_path, strerror(errno));
-	if (fsync(fileno(f)) != 0 || fclose(f) != 0)
-		fatal("could not write \"%s\": %s", converting_path, strerror(errno));
-	fsync_dir(pgdata);
+	create_marker(converting_path, pgdata);
 
 	walk_cluster(pgdata, convert_file);
 
@@ -670,10 +691,12 @@ main(int argc, char **argv)
 		write_state_file(state_path, fp);
 	else if (unlink(state_path) != 0)
 		fatal("could not remove \"%s\": %s", state_path, strerror(errno));
-	fsync_dir(pgdata);
+	if (!fsync_dir(pgdata))
+		fatal("could not fsync directory \"%s\": %s", pgdata, strerror(errno));
 	if (unlink(converting_path) != 0)
 		fatal("could not remove \"%s\": %s", converting_path, strerror(errno));
-	fsync_dir(pgdata);
+	if (!fsync_dir(pgdata))
+		fatal("could not fsync directory \"%s\": %s", pgdata, strerror(errno));
 
 	printf("%s: %llu files, %llu blocks %s\n", progname,
 		   (unsigned long long) files_done, (unsigned long long) blocks_done,
