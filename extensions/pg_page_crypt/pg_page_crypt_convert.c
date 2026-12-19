@@ -59,12 +59,6 @@ static const char *progname = "pg_page_crypt_convert";
 /* Cipher state and run-wide settings and statistics */
 static PageCipher cipher;
 static bool do_encrypt = true;
-
-/*
- * True during the first pass over the cluster, which only checks that every
- * file can be converted and changes nothing.
- */
-static bool check_only = false;
 static uint64_t files_done = 0;
 static uint64_t blocks_done = 0;
 
@@ -76,6 +70,9 @@ static uint64_t blocks_done = 0;
  * reports.
  */
 static char tablespace_version_dir[64];
+
+/* What to do with each relation file: check_file() or convert_file() */
+typedef void (*RelFileFunc) (const char *path, uint32_t relnumber, uint32_t segno);
 
 static void
 usage(void)
@@ -319,9 +316,26 @@ parse_relfile(const char *name, uint32_t *relnumber, uint32_t *segno)
 }
 
 /*
- * Convert one relation file, block by block, in place.  In the checking pass,
- * only make sure that the file can be opened for writing and consists of
- * whole blocks.
+ * Check that a relation file can be converted: it can be opened for writing
+ * and consists of whole blocks.  Changes nothing.
+ */
+static void
+check_file(const char *path, uint32_t relnumber, uint32_t segno)
+{
+	int			fd = open(path, O_RDWR);
+	struct stat st;
+
+	if (fd < 0)
+		fatal("could not open \"%s\": %s", path, strerror(errno));
+	if (fstat(fd, &st) != 0)
+		fatal("could not stat \"%s\": %s", path, strerror(errno));
+	if (st.st_size % BLCKSZ != 0)
+		fatal("\"%s\" has a partial block at its end", path);
+	close(fd);
+}
+
+/*
+ * Convert one relation file, block by block, in place.
  *
  * "segno" is the number of the 1 GB segment this file is, so that the first
  * block of the file has the block number segno * RELSEG_SIZE within the
@@ -338,18 +352,6 @@ convert_file(const char *path, uint32_t relnumber, uint32_t segno)
 
 	if (fd < 0)
 		fatal("could not open \"%s\": %s", path, strerror(errno));
-
-	if (check_only)
-	{
-		struct stat st;
-
-		if (fstat(fd, &st) != 0)
-			fatal("could not stat \"%s\": %s", path, strerror(errno));
-		if (st.st_size % BLCKSZ != 0)
-			fatal("\"%s\" has a partial block at its end", path);
-		close(fd);
-		return;
-	}
 
 	for (;;)
 	{
@@ -399,12 +401,12 @@ read_dir(DIR *d, const char *dir)
 }
 
 /*
- * Convert the relation files in one directory: a database directory
+ * Call fn() for the relation files in one directory: a database directory
  * (base/<dboid> or pg_tblspc/<spcoid>/PG_<version>_<catversion>/<dboid>) or
  * the directory of shared relations, "global".
  */
 static void
-convert_dbdir(const char *dir)
+walk_dbdir(const char *dir, RelFileFunc fn)
 {
 	DIR		   *d = opendir(dir);
 	struct dirent *de;
@@ -424,24 +426,23 @@ convert_dbdir(const char *dir)
 		if (relnumber < PAGE_CIPHER_FIRST_RELNUMBER)
 			continue;
 		snprintf(path, sizeof(path), "%s/%s", dir, de->d_name);
-		convert_file(path, relnumber, segno);
+		fn(path, relnumber, segno);
 	}
 	closedir(d);
 }
 
 /*
- * Call fn() for every subdirectory of "dir", or only for the one called
- * "name" if that is not NULL.  Symbolic links to directories count:
- * tablespaces in pg_tblspc are links.  A link whose target is missing is an
- * error, because the relation files behind it would be skipped.  Returns the
- * number of subdirectories found.
+ * Call walk(subdirectory, fn) for every subdirectory of "dir".  Symbolic links
+ * to directories count: tablespaces in pg_tblspc are links.  A link whose
+ * target is missing is an error, because the relation files behind it would
+ * be skipped.
  */
-static int
-for_each_subdir(const char *dir, const char *name, void (*fn) (const char *))
+static void
+for_each_subdir(const char *dir, void (*walk) (const char *, RelFileFunc),
+				RelFileFunc fn)
 {
 	DIR		   *d = opendir(dir);
 	struct dirent *de;
-	int			found = 0;
 
 	if (d == NULL)
 		fatal("could not open directory \"%s\": %s", dir, strerror(errno));
@@ -452,53 +453,46 @@ for_each_subdir(const char *dir, const char *name, void (*fn) (const char *))
 
 		if (de->d_name[0] == '.')
 			continue;
-		if (name != NULL && strcmp(de->d_name, name) != 0)
-			continue;
 		snprintf(path, sizeof(path), "%s/%s", dir, de->d_name);
 		if (stat(path, &st) != 0)
 			fatal("could not stat \"%s\": %s", path, strerror(errno));
-		if (!S_ISDIR(st.st_mode))
-			continue;
-		fn(path);
-		found++;
+		if (S_ISDIR(st.st_mode))
+			walk(path, fn);
 	}
 	closedir(d);
-	return found;
-}
-
-/* pg_tblspc/<spcoid>/PG_<version>_<catversion>/ contains the database dirs. */
-static void
-convert_tablespace_version_dir(const char *dir)
-{
-	for_each_subdir(dir, NULL, convert_dbdir);
 }
 
 /*
  * pg_tblspc/<spcoid>/ contains a PG_<version>_<catversion> directory for
- * each cluster that uses the location.  Only our own is converted.  The
- * server creates it together with the tablespace, so if it is missing, this
- * is not the real location (typically an empty mount point).
+ * each cluster that uses the location, with the database directories in it.
+ * Only our own is processed.  The server creates it together with the
+ * tablespace, so if it is missing, this is not the real location (typically
+ * an empty mount point).
  */
 static void
-convert_tablespace(const char *dir)
+walk_tablespace(const char *dir, RelFileFunc fn)
 {
-	if (for_each_subdir(dir, tablespace_version_dir, convert_tablespace_version_dir) == 0)
+	char		path[MAXPATH];
+
+	snprintf(path, sizeof(path), "%s/%s", dir, tablespace_version_dir);
+	if (!file_exists(path))
 		fatal("tablespace \"%s\" has no directory \"%s\"; is its file system mounted?",
 			  dir, tablespace_version_dir);
+	for_each_subdir(path, walk_dbdir, fn);
 }
 
-/* Convert (or, in the checking pass, check) all relation files. */
+/* Call fn() for every relation file that the extension handles. */
 static void
-convert_cluster(const char *pgdata)
+walk_cluster(const char *pgdata, RelFileFunc fn)
 {
 	char		path[MAXPATH];
 
 	snprintf(path, sizeof(path), "%s/base", pgdata);
-	for_each_subdir(path, NULL, convert_dbdir);
+	for_each_subdir(path, walk_dbdir, fn);
 	snprintf(path, sizeof(path), "%s/global", pgdata);
-	convert_dbdir(path);
+	walk_dbdir(path, fn);
 	snprintf(path, sizeof(path), "%s/pg_tblspc", pgdata);
-	for_each_subdir(path, NULL, convert_tablespace);
+	for_each_subdir(path, walk_tablespace, fn);
 }
 
 /*
@@ -646,9 +640,7 @@ main(int argc, char **argv)
 	}
 
 	/* ---- Checking pass: find problems while nothing has been changed ---- */
-	check_only = true;
-	convert_cluster(pgdata);
-	check_only = false;
+	walk_cluster(pgdata, check_file);
 
 	/*
 	 * ---- Conversion ----
@@ -665,7 +657,7 @@ main(int argc, char **argv)
 		fatal("could not write \"%s\": %s", converting_path, strerror(errno));
 	fsync_dir(pgdata);
 
-	convert_cluster(pgdata);
+	walk_cluster(pgdata, convert_file);
 
 	/*
 	 * ---- Finish ----
