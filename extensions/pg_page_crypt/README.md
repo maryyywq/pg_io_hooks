@@ -149,7 +149,8 @@ $ grep -a -c 'card 5500' $PGDATA/base/5/16384
   - `pg_basebackup` works and its copy contains the state file, so a standby
     or restored copy needs the same module and key. Use it with
     `--no-verify-checksums`: it cannot verify encrypted pages, and on a
-    large cluster it can report false checksum failures (see
+    large cluster it can report false checksum failures. The option also
+    turns off the check of the system catalogs, which are not encrypted (see
     [docs/limitations.md](../../docs/limitations.md#pg_basebackup-and-checksums)).
   - `pg_rewind` works: it copies blocks of the same relation files and
     block numbers, which the same key decrypts. The rewound server needs
