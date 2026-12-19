@@ -96,9 +96,15 @@ is intact, and `pg_basebackup` exits with an error.
 The expected number of such false failures is the number of encrypted blocks
 multiplied by the WAL position divided by 2^64. It is negligible for a small
 cluster, but about 8 for 1 TiB of data at a WAL position of 1 TiB. With
-`--no-verify-checksums` the backup does not depend on chance. Nothing is lost,
-because the check cannot find real damage in encrypted pages anyway; the
-server verifies the decrypted pages when it reads them.
+`--no-verify-checksums` the backup does not depend on chance. For encrypted
+pages nothing is lost, because the check cannot find real damage in them
+anyway; the server verifies the decrypted pages when it reads them.
+
+The price is that the files that are not encrypted are not verified either.
+These are mainly the system catalogs created by `initdb`, for which the check
+does work: with the option, a damaged page of `pg_class`, for example, gets
+into the backup without an error. The server still reports such a page when
+it reads it.
 
 ## `pg_io_audit`
 
