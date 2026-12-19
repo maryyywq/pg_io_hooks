@@ -338,6 +338,28 @@ check_state(const unsigned char *key)
 }
 
 /*
+ * Stop the server because data checksums are disabled.  The obvious reaction,
+ * "pg_checksums --enable", is right for a plaintext cluster, but on an
+ * encrypted one it overwrites two bytes of ciphertext in every block and
+ * makes the data unreadable.  So the hint depends on the state file.
+ */
+static void
+report_no_checksums(void)
+{
+	char		path[MAXPGPATH];
+
+	snprintf(path, sizeof(path), "%s/%s", DataDir, PAGE_CRYPT_STATE_FILE);
+	if (access(path, F_OK) != 0 && errno == ENOENT)
+		ereport(ERROR,
+				(errmsg("pg_page_crypt requires data checksums to be enabled in this cluster"),
+				 errhint("Run pg_checksums --enable and then pg_page_crypt_convert --encrypt.")));
+	ereport(ERROR,
+			(errmsg("pg_page_crypt requires data checksums to be enabled in this cluster"),
+			 errdetail("The cluster is encrypted, and pg_checksums --enable would damage the encrypted files."),
+			 errhint("Run pg_page_crypt_convert --decrypt, pg_checksums --enable and pg_page_crypt_convert --encrypt, in this order.")));
+}
+
+/*
  * Module initialization.  It runs in the postmaster, while the server is
  * starting, and any ERROR here prevents the server from starting.
  */
@@ -375,8 +397,7 @@ _PG_init(void)
 	 * before shared_preload_libraries is processed, so this is safe here.)
 	 */
 	if (!DataChecksumsEnabled())
-		ereport(ERROR,
-				(errmsg("pg_page_crypt requires data checksums to be enabled in this cluster")));
+		report_no_checksums();
 
 	load_key(key);
 	check_state(key);

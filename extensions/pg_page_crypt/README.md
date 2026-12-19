@@ -64,6 +64,13 @@ To go back, stop the cluster cleanly, remove the module from
 `shared_preload_libraries` and run
 `pg_page_crypt_convert --decrypt -D $PGDATA --key-file ...`.
 
+**Never run `pg_checksums --enable` on an encrypted cluster.** It writes
+checksums into the encrypted blocks and makes them unreadable; only a backup
+helps then. If checksums were disabled after the conversion, the server
+refuses to start, and nothing is lost yet: run
+`pg_page_crypt_convert --decrypt` (it works without checksums), then
+`pg_checksums --enable`, then `pg_page_crypt_convert --encrypt`.
+
 The tool needs `pg_controldata` in `PATH`, and refuses to run if the server
 is running or was not shut down cleanly.
 
@@ -134,8 +141,9 @@ $ grep -a -c 'card 5500' $PGDATA/base/5/16384
   [docs/limitations.md](../../docs/limitations.md).
 - **Tools that read relation files directly** see ciphertext, because the
   page header is encrypted too:
-  - `pg_checksums` reports every encrypted block as a checksum failure and
-    cannot be used.
+  - `pg_checksums --check` reports every encrypted block as a checksum
+    failure, and `pg_checksums --enable` damages the encrypted files (see
+    [Setup](#setup)).
   - `pg_basebackup` works and its copy contains the state file, so a standby
     or restored copy needs the same module and key. It does not report
     errors for encrypted pages, but it cannot verify them either.
@@ -167,7 +175,8 @@ runs the TAP tests against the installed server and module:
 - `t/004_rewind.pl`: `pg_rewind` of a failed-over primary, from the data
   directory and from a running server of the new primary;
 - `t/005_crash_under_load.pl`: crashes during a `pgbench` write workload,
-  checked with the `pgbench` balances and `amcheck`.
+  checked with the `pgbench` balances and `amcheck`;
+- `t/006_checksums.pl`: checksums disabled before and after the conversion.
 
 The upgrade test is in [`tests/upgrade`](../../tests/upgrade), because it
 needs two PostgreSQL versions.

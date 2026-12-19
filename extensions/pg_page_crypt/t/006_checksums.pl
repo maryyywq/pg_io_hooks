@@ -1,0 +1,63 @@
+# Test pg_page_crypt with the tools that work on page checksums in the files:
+# an encrypted cluster whose checksums were disabled with pg_checksums can be
+# repaired without losing data.
+
+use strict;
+use warnings FATAL => 'all';
+use PostgreSQL::Test::Cluster;
+use PostgreSQL::Test::Utils;
+use Test::More;
+
+my $tmp = PostgreSQL::Test::Utils::tempdir;
+my $key = "$tmp/key.hex";
+{
+	my $hex = join '', map { sprintf '%02x', int(rand(256)) } 1 .. 64;
+	open my $fh, '>', $key or die "could not write $key: $!";
+	print $fh "$hex\n";
+	close $fh;
+	chmod 0600, $key;
+}
+my $module_conf = qq{
+shared_preload_libraries = 'pg_page_crypt'
+pg_page_crypt.key_file = '$key'
+};
+
+my $node = PostgreSQL::Test::Cluster->new('checksums');
+$node->init(allows_streaming => 1, extra => ['--data-checksums']);
+$node->start;
+$node->safe_psql('postgres', 'CREATE TABLE t AS SELECT g AS id FROM generate_series(1, 100000) g');
+my $datadir = $node->data_dir;
+$node->stop;
+
+# ---- Checksums disabled in a plaintext cluster ----
+command_ok(['pg_checksums', '--disable', '-D', $datadir], 'disable checksums before the conversion');
+$node->append_conf('postgresql.conf', $module_conf);
+ok(!$node->start(fail_ok => 1), 'the server refuses to start without checksums');
+like(slurp_file($node->logfile), qr/HINT:  Run pg_checksums --enable and then pg_page_crypt_convert --encrypt/,
+	'the hint for a plaintext cluster is to enable checksums');
+command_ok(['pg_checksums', '--enable', '-D', $datadir], 'enable checksums');
+command_ok(['pg_page_crypt_convert', '--encrypt', '-D', $datadir, '--key-file', $key], 'encrypt');
+
+# ---- Checksums disabled in an encrypted cluster ----
+command_ok(['pg_checksums', '--disable', '-D', $datadir], 'disable checksums after the conversion');
+my $log_offset = -s $node->logfile;
+ok(!$node->start(fail_ok => 1), 'the server refuses to start again');
+my $log = slurp_file($node->logfile, $log_offset);
+like($log, qr/pg_checksums --enable would damage the encrypted files/,
+	'the error warns about pg_checksums --enable');
+like($log, qr/HINT:  Run pg_page_crypt_convert --decrypt, pg_checksums --enable/,
+	'the hint is to decrypt first');
+command_fails_like(['pg_page_crypt_convert', '--encrypt', '-D', $datadir, '--key-file', $key],
+	qr/already encrypted/, 'the tool does not suggest to enable checksums either');
+
+# Follow the hint.
+command_ok(['pg_page_crypt_convert', '--decrypt', '-D', $datadir, '--key-file', $key],
+	'decrypt without checksums');
+command_ok(['pg_checksums', '--enable', '-D', $datadir], 'enable checksums in the decrypted cluster');
+command_ok(['pg_page_crypt_convert', '--encrypt', '-D', $datadir, '--key-file', $key],
+	'encrypt again');
+$node->start;
+is($node->safe_psql('postgres', 'SELECT sum(id) FROM t'), '5000050000', 'no data is lost');
+$node->stop;
+
+done_testing();
