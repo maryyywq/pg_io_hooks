@@ -22,7 +22,11 @@
  * running, if the cluster was not shut down cleanly (otherwise WAL replay at
  * the next start would meet pages in the wrong form), if data checksums are
  * disabled, if the key does not match the one used earlier (for --decrypt),
- * or if the cluster is already in the requested state.
+ * or if the cluster is already in the requested state.  Then it goes over all
+ * files once without changing them, and stops if one of them cannot be
+ * converted or if a tablespace is not available (for example because its file
+ * system is not mounted): skipping it would leave plaintext behind that the
+ * server later takes for ciphertext.
  *
  * The conversion is done in place and is not crash safe: take a backup
  * first.  While it runs, a marker file stays in PGDATA; if the tool is
@@ -55,6 +59,12 @@ static const char *progname = "pg_page_crypt_convert";
 /* Cipher state and run-wide settings and statistics */
 static PageCipher cipher;
 static bool do_encrypt = true;
+
+/*
+ * True during the first pass over the cluster, which only checks that every
+ * file can be converted and changes nothing.
+ */
+static bool check_only = false;
 static uint64_t files_done = 0;
 static uint64_t blocks_done = 0;
 
@@ -309,7 +319,9 @@ parse_relfile(const char *name, uint32_t *relnumber, uint32_t *segno)
 }
 
 /*
- * Convert one relation file, block by block, in place.
+ * Convert one relation file, block by block, in place.  In the checking pass,
+ * only make sure that the file can be opened for writing and consists of
+ * whole blocks.
  *
  * "segno" is the number of the 1 GB segment this file is, so that the first
  * block of the file has the block number segno * RELSEG_SIZE within the
@@ -326,6 +338,18 @@ convert_file(const char *path, uint32_t relnumber, uint32_t segno)
 
 	if (fd < 0)
 		fatal("could not open \"%s\": %s", path, strerror(errno));
+
+	if (check_only)
+	{
+		struct stat st;
+
+		if (fstat(fd, &st) != 0)
+			fatal("could not stat \"%s\": %s", path, strerror(errno));
+		if (st.st_size % BLCKSZ != 0)
+			fatal("\"%s\" has a partial block at its end", path);
+		close(fd);
+		return;
+	}
 
 	for (;;)
 	{
@@ -359,6 +383,22 @@ convert_file(const char *path, uint32_t relnumber, uint32_t segno)
 }
 
 /*
+ * Read the next directory entry; returns NULL at the end of the directory.
+ * A read error must not look like the end, or files would be skipped.
+ */
+static struct dirent *
+read_dir(DIR *d, const char *dir)
+{
+	struct dirent *de;
+
+	errno = 0;
+	de = readdir(d);
+	if (de == NULL && errno != 0)
+		fatal("could not read directory \"%s\": %s", dir, strerror(errno));
+	return de;
+}
+
+/*
  * Convert the relation files in one directory: a database directory
  * (base/<dboid> or pg_tblspc/<spcoid>/PG_<version>_<catversion>/<dboid>) or
  * the directory of shared relations, "global".
@@ -371,7 +411,7 @@ convert_dbdir(const char *dir)
 
 	if (d == NULL)
 		fatal("could not open directory \"%s\": %s", dir, strerror(errno));
-	while ((de = readdir(d)) != NULL)
+	while ((de = read_dir(d, dir)) != NULL)
 	{
 		uint32_t	relnumber;
 		uint32_t	segno;
@@ -392,17 +432,20 @@ convert_dbdir(const char *dir)
 /*
  * Call fn() for every subdirectory of "dir", or only for the one called
  * "name" if that is not NULL.  Symbolic links to directories count:
- * tablespaces in pg_tblspc are links.
+ * tablespaces in pg_tblspc are links.  A link whose target is missing is an
+ * error, because the relation files behind it would be skipped.  Returns the
+ * number of subdirectories found.
  */
-static void
+static int
 for_each_subdir(const char *dir, const char *name, void (*fn) (const char *))
 {
 	DIR		   *d = opendir(dir);
 	struct dirent *de;
+	int			found = 0;
 
 	if (d == NULL)
 		fatal("could not open directory \"%s\": %s", dir, strerror(errno));
-	while ((de = readdir(d)) != NULL)
+	while ((de = read_dir(d, dir)) != NULL)
 	{
 		char		path[MAXPATH];
 		struct stat st;
@@ -412,10 +455,15 @@ for_each_subdir(const char *dir, const char *name, void (*fn) (const char *))
 		if (name != NULL && strcmp(de->d_name, name) != 0)
 			continue;
 		snprintf(path, sizeof(path), "%s/%s", dir, de->d_name);
-		if (stat(path, &st) == 0 && S_ISDIR(st.st_mode))
-			fn(path);
+		if (stat(path, &st) != 0)
+			fatal("could not stat \"%s\": %s", path, strerror(errno));
+		if (!S_ISDIR(st.st_mode))
+			continue;
+		fn(path);
+		found++;
 	}
 	closedir(d);
+	return found;
 }
 
 /* pg_tblspc/<spcoid>/PG_<version>_<catversion>/ contains the database dirs. */
@@ -427,12 +475,30 @@ convert_tablespace_version_dir(const char *dir)
 
 /*
  * pg_tblspc/<spcoid>/ contains a PG_<version>_<catversion> directory for
- * each cluster that uses the location.  Only our own is converted.
+ * each cluster that uses the location.  Only our own is converted.  The
+ * server creates it together with the tablespace, so if it is missing, this
+ * is not the real location (typically an empty mount point).
  */
 static void
 convert_tablespace(const char *dir)
 {
-	for_each_subdir(dir, tablespace_version_dir, convert_tablespace_version_dir);
+	if (for_each_subdir(dir, tablespace_version_dir, convert_tablespace_version_dir) == 0)
+		fatal("tablespace \"%s\" has no directory \"%s\"; is its file system mounted?",
+			  dir, tablespace_version_dir);
+}
+
+/* Convert (or, in the checking pass, check) all relation files. */
+static void
+convert_cluster(const char *pgdata)
+{
+	char		path[MAXPATH];
+
+	snprintf(path, sizeof(path), "%s/base", pgdata);
+	for_each_subdir(path, NULL, convert_dbdir);
+	snprintf(path, sizeof(path), "%s/global", pgdata);
+	convert_dbdir(path);
+	snprintf(path, sizeof(path), "%s/pg_tblspc", pgdata);
+	for_each_subdir(path, NULL, convert_tablespace);
 }
 
 /*
@@ -550,6 +616,11 @@ main(int argc, char **argv)
 			fatal("the key does not match the key this cluster was encrypted with");
 	}
 
+	/* ---- Checking pass: find problems while nothing has been changed ---- */
+	check_only = true;
+	convert_cluster(pgdata);
+	check_only = false;
+
 	/*
 	 * ---- Conversion ----
 	 *
@@ -561,12 +632,7 @@ main(int argc, char **argv)
 		fatal("could not create \"%s\": %s", converting_path, strerror(errno));
 	fclose(f);
 
-	snprintf(path, sizeof(path), "%s/base", pgdata);
-	for_each_subdir(path, NULL, convert_dbdir);
-	snprintf(path, sizeof(path), "%s/global", pgdata);
-	convert_dbdir(path);
-	snprintf(path, sizeof(path), "%s/pg_tblspc", pgdata);
-	for_each_subdir(path, NULL, convert_tablespace);
+	convert_cluster(pgdata);
 
 	/*
 	 * ---- Finish ----
