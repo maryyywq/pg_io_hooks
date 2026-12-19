@@ -1,6 +1,6 @@
 # Test pg_page_crypt with the tools that work on page checksums in the files:
 # an encrypted cluster whose checksums were disabled with pg_checksums can be
-# repaired without losing data.
+# repaired without losing data, and pg_basebackup needs --no-verify-checksums.
 
 use strict;
 use warnings FATAL => 'all';
@@ -58,6 +58,28 @@ command_ok(['pg_page_crypt_convert', '--encrypt', '-D', $datadir, '--key-file', 
 	'encrypt again');
 $node->start;
 is($node->safe_psql('postgres', 'SELECT sum(id) FROM t'), '5000050000', 'no data is lost');
+$node->stop;
+
+# ---- pg_basebackup ----
+#
+# The server verifies the checksums of pages with an LSN older than the start
+# of the backup.  In an encrypted page it sees a random LSN, which is older
+# with a probability of the WAL position divided by 2^64.  Move the WAL
+# position to a quarter of the range, so that this is certain to happen for
+# some of the several hundred blocks of the table.
+command_ok(['pg_resetwal', '-l', '000000014000000000000001', '-D', $datadir],
+	'move the WAL position far ahead');
+$node->start;
+my $backup = $node->backup_dir . '/verify';
+my @basebackup = ('pg_basebackup', '--no-sync', '--checkpoint', 'fast',
+	'-h', $node->host, '-p', $node->port);
+command_checks_all([@basebackup, '-D', $backup], 1, [],
+	[qr/checksum verification failed/, qr/checksum error occurred/],
+	'pg_basebackup reports false checksum failures for encrypted pages');
+command_ok([@basebackup, '--no-verify-checksums', '-D', "$backup-no"],
+	'pg_basebackup --no-verify-checksums works');
+is($node->safe_psql('postgres', 'SELECT sum(id) FROM t'), '5000050000',
+	'the data itself is intact');
 $node->stop;
 
 done_testing();

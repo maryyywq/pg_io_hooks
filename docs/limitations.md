@@ -76,13 +76,29 @@ noted, deliberate.
 
 | Tool | Result |
 |------|--------|
-| `pg_basebackup` | works; the copy needs the same module and key to start. It cannot verify encrypted pages (their headers are encrypted) and does not report errors for them |
+| `pg_basebackup` | works; the copy needs the same module and key to start. Use `--no-verify-checksums`, see [below](#pg_basebackup-and-checksums) |
 | `pg_checksums --check` | reports every encrypted block as a bad checksum; do not use |
 | `pg_checksums --enable` | **damages the encrypted files**: it writes checksums into the ciphertext. If checksums were disabled in an encrypted cluster, run `pg_page_crypt_convert --decrypt` first, then `pg_checksums --enable`, then `pg_page_crypt_convert --encrypt` |
 | `pg_checksums --disable` | changes only `pg_control`, but the server then refuses to start with the module; see the previous line |
 | `pg_rewind` | works; the rewound server needs the same module and key (tested from a data directory and from a running server) |
 | `pg_upgrade` | works from 17 and 18 to 19 (tested with the default `--copy`). Before the upgrade, create the new cluster with data checksums, convert it with `pg_page_crypt_convert` and the same key while it is empty, and configure the module; the old cluster's files are then copied as they are |
 | `pg_combinebackup` | not tested |
+
+#### `pg_basebackup` and checksums
+
+By default `pg_basebackup` makes the server verify the checksum of every page
+whose LSN is older than the start of the backup. The header of an encrypted
+page is encrypted too, so the LSN it sees there is a random 64-bit number.
+Nearly always that number is larger than the real WAL position, and the page
+is skipped; otherwise the page is reported as a checksum failure although it
+is intact, and `pg_basebackup` exits with an error.
+
+The expected number of such false failures is the number of encrypted blocks
+multiplied by the WAL position divided by 2^64. It is negligible for a small
+cluster, but about 8 for 1 TiB of data at a WAL position of 1 TiB. With
+`--no-verify-checksums` the backup does not depend on chance. Nothing is lost,
+because the check cannot find real damage in encrypted pages anyway; the
+server verifies the decrypted pages when it reads them.
 
 ## `pg_io_audit`
 
