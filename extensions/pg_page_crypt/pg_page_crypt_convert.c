@@ -21,7 +21,7 @@
  * Safety checks before it starts: it refuses to run if the server is
  * running, if the cluster was not shut down cleanly (otherwise WAL replay at
  * the next start would meet pages in the wrong form), if data checksums are
- * disabled, if the key does not match the one used earlier (for --decrypt),
+ * disabled (for --encrypt), if the key does not match the one used earlier (for --decrypt),
  * or if the cluster is already in the requested state.  Then it goes over all
  * files once without changing them, and stops if one of them cannot be
  * converted or if a tablespace is not available (for example because its file
@@ -191,8 +191,8 @@ find_pg_controldata(char *path, size_t size)
 
 /*
  * The cluster must have been shut down cleanly (otherwise WAL replay at the
- * next start would meet pages in the wrong form) and must have data
- * checksums.  pg_controldata is used to find out, instead of parsing
+ * next start would meet pages in the wrong form).  Returns whether it has data
+ * checksums; the caller decides if they are needed.  pg_controldata is used to find out, instead of parsing
  * pg_control here, because that file's layout depends on the server version.
  * It also tells the catalog version, which names the tablespace
  * subdirectory of this cluster.
@@ -202,7 +202,7 @@ find_pg_controldata(char *path, size_t size)
  * contains.  LC_ALL=C keeps the output in English, so that it can be
  * matched.
  */
-static void
+static bool
 check_control(const char *pgdata)
 {
 	char		prog[MAXPATH];
@@ -270,14 +270,14 @@ check_control(const char *pgdata)
 			  prog, pgdata, PG_MAJORVERSION);
 	if (!clean)
 		fatal("the cluster was not shut down cleanly; start it and stop it again first");
-	if (!checksums)
-		fatal("data checksums are not enabled in this cluster, pg_page_crypt requires them");
 	if (catversion[0] == '\0')
 		fatal("could not find the catalog version in the output of %s", prog);
 
 	/* Same as TABLESPACE_VERSION_DIRECTORY in the server */
 	snprintf(tablespace_version_dir, sizeof(tablespace_version_dir),
 			 "PG_%s_%s", PG_MAJORVERSION, catversion);
+
+	return checksums;
 }
 
 /*
@@ -560,6 +560,7 @@ main(int argc, char **argv)
 	char		state_path[MAXPATH];
 	char		converting_path[MAXPATH];
 	char		line[128];
+	bool		checksums;
 	FILE	   *f;
 
 	/* ---- Command line ---- */
@@ -602,7 +603,7 @@ main(int argc, char **argv)
 	if (file_exists(path))
 		fatal("the server is running (found \"%s\")", path);
 
-	check_control(pgdata);
+	checksums = check_control(pgdata);
 
 	/* ---- Key and conversion state ---- */
 	load_key(keyfile, key);
@@ -622,10 +623,22 @@ main(int argc, char **argv)
 		/* Encrypting twice would turn ciphertext into something else. */
 		if (file_exists(state_path))
 			fatal("the cluster is already encrypted (found \"%s\")", state_path);
+
+		/*
+		 * Checked only after the state file: enabling checksums is the right
+		 * advice for a plaintext cluster, but damages an encrypted one.
+		 */
+		if (!checksums)
+			fatal("data checksums are not enabled in this cluster, pg_page_crypt requires them");
 	}
 	else
 	{
-		/* Decrypting needs the very key that was used to encrypt. */
+		/*
+		 * Decrypting needs the very key that was used to encrypt.  It does
+		 * not need data checksums: if they were disabled after the
+		 * conversion, decrypting is the way to enable them again, because
+		 * pg_checksums must not write to encrypted files.
+		 */
 		if (!read_first_line(state_path, line, sizeof(line)))
 			fatal("the cluster is not encrypted (\"%s\" is missing)", state_path);
 		if (strncmp(line, "encrypted ", 10) != 0 || strncmp(line + 10, fp, PAGE_CIPHER_FP_LEN - 1) != 0)
