@@ -21,12 +21,12 @@
  * Safety checks before it starts: it refuses to run if the server is
  * running, if the cluster was not shut down cleanly (otherwise WAL replay at
  * the next start would meet pages in the wrong form), if data checksums are
- * disabled (for --encrypt), if the key does not match the one used earlier (for --decrypt),
- * or if the cluster is already in the requested state.  Then it goes over all
- * files once without changing them, and stops if one of them cannot be
- * converted or if a tablespace is not available (for example because its file
- * system is not mounted): skipping it would leave plaintext behind that the
- * server later takes for ciphertext.
+ * disabled (for --encrypt), if the key does not match the one used earlier
+ * (for --decrypt), or if the cluster is already in the requested state.  Then
+ * it goes over all files once without changing them, and stops if one of them
+ * cannot be converted or if a tablespace is not available (for example
+ * because its file system is not mounted): skipping it would leave plaintext
+ * behind that the server later takes for ciphertext.
  *
  * The conversion is done in place and is not crash safe: take a backup
  * first.  While it runs, a marker file stays in PGDATA; if the tool is
@@ -189,10 +189,10 @@ find_pg_controldata(char *path, size_t size)
 /*
  * The cluster must have been shut down cleanly (otherwise WAL replay at the
  * next start would meet pages in the wrong form).  Returns whether it has data
- * checksums; the caller decides if they are needed.  pg_controldata is used to find out, instead of parsing
- * pg_control here, because that file's layout depends on the server version.
- * It also tells the catalog version, which names the tablespace
- * subdirectory of this cluster.
+ * checksums; the caller decides if they are needed.  pg_controldata is used to
+ * find out, instead of parsing pg_control here, because that file's layout
+ * depends on the server version.  It also tells the catalog version, which
+ * names the tablespace subdirectory of this cluster.
  *
  * pg_controldata is started directly (fork and exec), not through a shell,
  * so the data directory path is passed as is, whatever characters it
