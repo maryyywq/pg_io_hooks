@@ -2,7 +2,7 @@
 # rewritten before the conversion, tablespaces (including a directory of
 # another server version in the same location), a data directory path that
 # would need quoting in a shell, and moving encrypted data between
-# tablespaces.
+# tablespaces.  Also that it changes nothing if a tablespace is missing.
 
 use strict;
 use warnings FATAL => 'all';
@@ -68,6 +68,29 @@ my $foreign_before = slurp_file($foreign_file);
 # would break a command built for a shell.
 my $odd_path = "$tmp/it's data";
 symlink($datadir, $odd_path) or die "could not create symlink: $!";
+
+# A tablespace that is not available must stop the tool before it changes
+# anything: skipped files would stay plaintext, and the server would later
+# take them for ciphertext.
+my $convert = ['pg_page_crypt_convert', '--encrypt', '-D', $datadir, '--key-file', $key];
+rename($tsdir, "$tsdir.away") or die "could not rename $tsdir: $!";
+command_fails_like($convert, qr/could not stat .*pg_tblspc/,
+	'a tablespace with a missing location is refused');
+mkdir $tsdir or die "could not create $tsdir: $!";
+command_fails_like($convert, qr/is its file system mounted/,
+	'a tablespace with an empty location is refused');
+rmdir $tsdir or die "could not remove $tsdir: $!";
+rename("$tsdir.away", $tsdir) or die "could not rename $tsdir.away: $!";
+
+# The same for a file that cannot be converted completely.
+my $partial = "$datadir/base/1/99999";
+append_to_file($partial, 'not a whole block');
+command_fails_like($convert, qr/partial block/, 'a file with a partial block is refused');
+unlink $partial or die "could not remove $partial: $!";
+
+is(slurp_file("$datadir/$pgdb_path"), $pgdb_before, 'the refused runs changed no files');
+ok(!-e "$datadir/pg_page_crypt.converting" && !-e "$datadir/pg_page_crypt.state",
+	'the refused runs left no marker or state file');
 
 command_ok(['pg_page_crypt_convert', '--encrypt', '-D', $odd_path, '--key-file', $key],
 	'encrypt through a path that needs quoting');
