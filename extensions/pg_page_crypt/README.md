@@ -73,8 +73,17 @@ refuses to start, and nothing is lost yet: run
 
 The tool needs `pg_controldata` in `PATH`, and refuses to run if the server
 is running or was not shut down cleanly. Before it changes anything, it
-checks all files, and stops if one cannot be converted or if a tablespace is
-not available (for example because its file system is not mounted).
+reads all files, and stops if one cannot be converted, if a page is not valid
+(its checksum does not match), or if a tablespace is not available (for
+example because its file system is not mounted). So the tool reads the data
+twice.
+
+**Do not start the server without the module while the cluster is
+encrypted.** Nothing prevents it, and what the server writes then is
+plaintext, which it cannot read once the module is loaded again. `--decrypt`
+notices such pages, names the files and changes nothing. To continue, start
+the server without the module once more, save the data of those tables (for
+example with `pg_dump -t`), drop them, and run the tool again.
 
 ## Example
 
@@ -176,7 +185,8 @@ runs the TAP tests against the installed server and module:
 - `t/002_replication.pl`: base backup, standby, promotion;
 - `t/003_tool.pl`: the conversion tool with tablespaces, with shared catalogs
   rewritten before the conversion, with a data directory path that contains
-  a quote, and moving encrypted data between tablespaces;
+  a quote, moving encrypted data between tablespaces, and refusing files with
+  damaged pages or pages written without the module;
 - `t/004_rewind.pl`: `pg_rewind` of a failed-over primary, from the data
   directory and from a running server of the new primary;
 - `t/005_crash_under_load.pl`: crashes during a `pgbench` write workload,

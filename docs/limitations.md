@@ -68,6 +68,15 @@ noted, deliberate.
 - **Conversion is offline and not crash safe.** The cluster must be shut down
   cleanly; the tool works in place, so take a backup first. An interrupted
   conversion leaves a marker file, and the server refuses to start.
+- **The conversion needs valid pages.** The tool checks the page checksums of
+  all files first and refuses to start if one does not match, both for
+  `--encrypt` and for `--decrypt`. There is no option to skip damaged pages.
+  Free space maps and visibility maps are not checked, because the server
+  repairs them by itself.
+- **The module does not protect against starting the server without it.**
+  The server then writes plaintext into the encrypted cluster. The conversion
+  tool detects such pages (see the
+  [README](../extensions/pg_page_crypt/README.md#setup)).
 - **Key management is minimal:** one key in a file, no rotation, no key
   hierarchy. A standby or restored copy needs the same key and the same
   configuration.
