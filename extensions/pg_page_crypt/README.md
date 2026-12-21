@@ -60,6 +60,9 @@ The server refuses to start if the cluster has not been converted, if the key
 does not match the one used for conversion, if data checksums are disabled,
 or if an earlier conversion did not finish.
 
+4. Take a new full backup, and rebuild the standbys that should be encrypted
+   from it (see [below](#backups-and-standbys-from-before-the-conversion)).
+
 To go back, stop the cluster cleanly, remove the module from
 `shared_preload_libraries` and run
 `pg_page_crypt_convert --decrypt -D $PGDATA --key-file ...`.
@@ -95,6 +98,25 @@ again. How to start the server for the dump depends on the table:
 
 **Do not drop a table until its dump has succeeded.**
 
+### Backups and standbys from before the conversion
+
+The conversion, in either direction, changes the files without writing WAL.
+What relies on the WAL to find changed blocks does not notice it, and
+**mixes plaintext and ciphertext without reporting an error**:
+
+- **Incremental backups.** Take a new full backup after the conversion. An
+  incremental backup based on an older one seems to work, and
+  `pg_combinebackup` and `pg_verifybackup` succeed, but the tables in the
+  restored cluster cannot be read.
+- **`pg_rewind`.** Use it only if both clusters are encrypted with the same
+  key, or both are not encrypted. Otherwise it reports success, but the
+  rewound cluster cannot be read; build it again from a base backup.
+
+Standbys and full backups are not affected, but keep the form they have. A
+plaintext standby follows an encrypted primary without the module, as the WAL
+is plaintext. The tool does not convert standbys; to get an encrypted one,
+build it from a new base backup.
+
 ## Example
 
 A table in a cluster without the extension is stored as plaintext:
@@ -115,6 +137,7 @@ return it as before, and new data is written encrypted too:
 $ pg_ctl stop
 $ pg_page_crypt_convert --encrypt -D $PGDATA --key-file /path/to/pg_page_crypt.key
 pg_page_crypt_convert: 3 files, 2 blocks encrypted
+...
 $ grep -a -c 'card 4111' $PGDATA/base/5/16384
 0
 $ pg_ctl start      # with the module configured, see Setup
@@ -171,7 +194,9 @@ $ grep -a -c 'card 5500' $PGDATA/base/5/16384
     large cluster it can report false checksum failures. The option also
     turns off the check of the system catalogs, which are not encrypted (see
     [docs/limitations.md](../../docs/limitations.md#pg_basebackup-and-checksums)).
-  - `pg_rewind` works: it copies blocks of the same relation files and
+  - `pg_combinebackup` works if all backups of the chain were taken after the
+    conversion.
+  - `pg_rewind` works if both clusters are encrypted: it copies blocks of the same relation files and
     block numbers, which the same key decrypts. The rewound server needs
     the same module and key, as a standby does.
   - `pg_upgrade` (tested from 17 and 18 to 19) works when the new cluster
@@ -202,7 +227,9 @@ runs the TAP tests against the installed server and module:
 - `t/005_crash_under_load.pl`: crashes during a `pgbench` write workload,
   checked with the `pgbench` balances and `amcheck`;
 - `t/006_checksums.pl`: checksums disabled before and after the conversion,
-  and false checksum failures of `pg_basebackup`.
+  and false checksum failures of `pg_basebackup`;
+- `t/007_backup.pl`: incremental backups with a full backup from after and
+  from before the conversion, and a standby from before the conversion.
 
 The upgrade test is in [`tests/upgrade`](../../tests/upgrade), because it
 needs two PostgreSQL versions.
