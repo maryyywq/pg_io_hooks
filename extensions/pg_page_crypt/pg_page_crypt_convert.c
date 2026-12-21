@@ -23,23 +23,27 @@
  * the next start would meet pages in the wrong form), if data checksums are
  * disabled (for --encrypt), if the key does not match the one used earlier
  * (for --decrypt), or if the cluster is already in the requested state.  Then
- * it goes over all files once without changing them, and stops if one of them
- * cannot be converted or if a tablespace is not available (for example
- * because its file system is not mounted): skipping it would leave plaintext
- * behind that the server later takes for ciphertext.
+ * it reads all files once without changing them, and stops if one of them
+ * cannot be converted, if a page is not valid in the form it should be in (see
+ * check_file()), or if a tablespace is not available (for example because its
+ * file system is not mounted): skipping it would leave plaintext behind that
+ * the server later takes for ciphertext.
  *
  * The conversion is done in place and is not crash safe: take a backup
  * first.  While it runs, a marker file stays in PGDATA; if the tool is
  * interrupted, the marker remains and the server refuses to start.
  *
- * The tool deliberately uses only standard C, POSIX and OpenSSL (not the
- * PostgreSQL frontend libraries), so it can be built stand-alone.
+ * The tool deliberately uses little of PostgreSQL: apart from standard C,
+ * POSIX and OpenSSL, only the page checksum code, which the server provides as
+ * a header for external programs.
  *
  * IDENTIFICATION
  *		extensions/pg_page_crypt/pg_page_crypt_convert.c
  *
  *-------------------------------------------------------------------------
  */
+#include "postgres_fe.h"
+
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -49,6 +53,10 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+#include "storage/bufpage.h"
+#include "storage/checksum.h"
+#include "storage/checksum_impl.h"
 
 #include "page_cipher.h"
 
@@ -61,6 +69,7 @@ static PageCipher cipher;
 static bool do_encrypt = true;
 static uint64_t files_done = 0;
 static uint64_t blocks_done = 0;
+static uint64_t bad_files = 0;	/* files with invalid pages */
 
 /*
  * Name of this server version's subdirectory in a tablespace, such as
@@ -72,7 +81,8 @@ static uint64_t blocks_done = 0;
 static char tablespace_version_dir[64];
 
 /* What to do with each relation file: check_file() or convert_file() */
-typedef void (*RelFileFunc) (const char *path, uint32_t relnumber, uint32_t segno);
+typedef void (*RelFileFunc) (const char *path, uint32_t relnumber,
+							 uint32_t segno, bool is_map);
 
 static void
 usage(void)
@@ -279,12 +289,14 @@ check_control(const char *pgdata)
 
 /*
  * Parse a relation file name: "<relnumber>[_fsm|_vm|_init][.<segno>]", for
- * example "16384", "16384_fsm", "16384.1" (the second 1 GB segment).
+ * example "16384", "16384_fsm", "16384.1" (the second 1 GB segment).  "is_map"
+ * tells whether it is a free space map or visibility map, see check_file().
  * Returns false for any other name: temporary relations ("t3_16384"),
  * "pg_filenode.map", "PG_VERSION" and so on.
  */
 static bool
-parse_relfile(const char *name, uint32_t *relnumber, uint32_t *segno)
+parse_relfile(const char *name, uint32_t *relnumber, uint32_t *segno,
+			  bool *is_map)
 {
 	char	   *end;
 	unsigned long v;
@@ -297,12 +309,19 @@ parse_relfile(const char *name, uint32_t *relnumber, uint32_t *segno)
 		return false;
 	*relnumber = (uint32_t) v;
 	*segno = 0;
+	*is_map = false;
 
 	/* Optional fork suffix; the fork itself does not matter for the cipher. */
 	if (strncmp(end, "_fsm", 4) == 0)
+	{
+		*is_map = true;
 		end += 4;
+	}
 	else if (strncmp(end, "_vm", 3) == 0)
+	{
+		*is_map = true;
 		end += 3;
+	}
 	else if (strncmp(end, "_init", 5) == 0)
 		end += 5;
 
@@ -316,14 +335,48 @@ parse_relfile(const char *name, uint32_t *relnumber, uint32_t *segno)
 }
 
 /*
- * Check that a relation file can be converted: it can be opened for writing
- * and consists of whole blocks.  Changes nothing.
+ * Is this plaintext page valid?  The same rule as in the server, for a block
+ * that is not entirely zero: the page has a header and its checksum matches.
+ */
+static bool
+page_is_valid(PGIOAlignedBlock *page, uint32_t blkno)
+{
+	if (PageIsNew((Page) page->data))
+		return false;
+	return pg_checksum_page(page->data, blkno) ==
+		((PageHeader) page->data)->pd_checksum;
+}
+
+/*
+ * Check that a relation file can be converted: it can be opened for writing,
+ * consists of whole blocks, and its pages are valid.  Changes nothing.
+ *
+ * The cipher itself cannot tell plaintext from ciphertext, but the checksum
+ * of the plaintext page can.  Pages in the wrong form exist if the server ran
+ * on an encrypted cluster without the module: what it wrote then is
+ * plaintext, and "decrypting" it would destroy it.
+ *
+ * For --decrypt this works even if data checksums have been disabled in the
+ * meantime: the module does not run without them, so every page it has
+ * written has a valid checksum.
+ *
+ * Pages of the free space map and the visibility map are not checked.  They
+ * can be damaged after a crash in normal operation, and the server replaces
+ * such a page with an empty one when it reads it.
+ *
+ * Invalid pages are only reported and counted here, so that the user learns
+ * about all affected files at once; main() stops afterwards.
  */
 static void
-check_file(const char *path, uint32_t relnumber, uint32_t segno)
+check_file(const char *path, uint32_t relnumber, uint32_t segno, bool is_map)
 {
+	PGIOAlignedBlock buf;
 	int			fd = open(path, O_RDWR);
 	struct stat st;
+	off_t		off;
+	uint32_t	blkno = segno * (uint32_t) RELSEG_SIZE;
+	uint32_t	first_bad = 0;
+	uint64_t	nbad = 0;
 
 	if (fd < 0)
 		fatal("could not open \"%s\": %s", path, strerror(errno));
@@ -331,7 +384,33 @@ check_file(const char *path, uint32_t relnumber, uint32_t segno)
 		fatal("could not stat \"%s\": %s", path, strerror(errno));
 	if (st.st_size % BLCKSZ != 0)
 		fatal("\"%s\" has a partial block at its end", path);
+
+	for (off = 0; !is_map && off < st.st_size; off += BLCKSZ, blkno++)
+	{
+		ssize_t		n = pread(fd, buf.data, BLCKSZ, off);
+
+		if (n < 0)
+			fatal("could not read \"%s\": %s", path, strerror(errno));
+		if (n != BLCKSZ)
+			fatal("could not read a whole block of \"%s\" at offset %lld",
+				  path, (long long) off);
+
+		if (page_cipher_block_is_zero(buf.data))
+			continue;
+		if (!do_encrypt &&
+			!page_cipher_apply(&cipher, false, relnumber, blkno, buf.data, buf.data))
+			fatal("cipher failure in \"%s\", block %u", path, blkno);
+		if (!page_is_valid(&buf, blkno) && nbad++ == 0)
+			first_bad = blkno;
+	}
 	close(fd);
+
+	if (nbad > 0)
+	{
+		fprintf(stderr, "%s: \"%s\": %llu invalid pages, the first is block %u\n",
+				progname, path, (unsigned long long) nbad, first_bad);
+		bad_files++;
+	}
 }
 
 /*
@@ -343,7 +422,7 @@ check_file(const char *path, uint32_t relnumber, uint32_t segno)
  * server.
  */
 static void
-convert_file(const char *path, uint32_t relnumber, uint32_t segno)
+convert_file(const char *path, uint32_t relnumber, uint32_t segno, bool is_map)
 {
 	unsigned char buf[BLCKSZ];
 	int			fd = open(path, O_RDWR);
@@ -417,16 +496,17 @@ walk_dbdir(const char *dir, RelFileFunc fn)
 	{
 		uint32_t	relnumber;
 		uint32_t	segno;
+		bool		is_map;
 		char		path[MAXPATH];
 
-		if (!parse_relfile(de->d_name, &relnumber, &segno))
+		if (!parse_relfile(de->d_name, &relnumber, &segno, &is_map))
 			continue;
 
 		/* Same rule as the extension: skip the initdb-created catalogs. */
 		if (relnumber < PAGE_CIPHER_FIRST_RELNUMBER)
 			continue;
 		snprintf(path, sizeof(path), "%s/%s", dir, de->d_name);
-		fn(path, relnumber, segno);
+		fn(path, relnumber, segno, is_map);
 	}
 	closedir(d);
 }
@@ -674,6 +754,14 @@ main(int argc, char **argv)
 
 	/* ---- Checking pass: find problems while nothing has been changed ---- */
 	walk_cluster(pgdata, check_file);
+	if (bad_files > 0)
+	{
+		if (do_encrypt)
+			fatal("%llu files have invalid pages; the cluster was not changed",
+				  (unsigned long long) bad_files);
+		fatal("%llu files have pages that are damaged or were written without pg_page_crypt; the cluster was not changed",
+			  (unsigned long long) bad_files);
+	}
 
 	/*
 	 * ---- Conversion ----
