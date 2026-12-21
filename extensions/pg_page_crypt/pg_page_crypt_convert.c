@@ -799,5 +799,14 @@ main(int argc, char **argv)
 	printf("%s: %llu files, %llu blocks %s\n", progname,
 		   (unsigned long long) files_done, (unsigned long long) blocks_done,
 		   do_encrypt ? "encrypted" : "decrypted");
+
+	/*
+	 * The conversion is not in the WAL, so tools that find changed blocks
+	 * through the WAL do not know about it and would mix both forms.
+	 */
+	printf("\nBackups taken before now cannot be the base of an incremental backup:\n"
+		   "take a new full backup.  Do not use pg_rewind between this cluster and\n"
+		   "one that is not %s with the same key.\n",
+		   do_encrypt ? "encrypted" : "decrypted");
 	return 0;
 }
