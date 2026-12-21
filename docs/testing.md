@@ -65,7 +65,7 @@ it for every version.
 | `pg_io_audit`, `t/001_audit.pl` | 15 | counters, trace, reset and privileges |
 | `pg_page_crypt`, `t/001_crypt.pl` | 36 | conversion in both directions, reading and writing, crash recovery, unlogged relations, `VACUUM FULL`, `CLUSTER`, `REINDEX`, `CREATE DATABASE`, wrong key, missing conversion, unfinished conversion, refusing clusters without checksums |
 | `pg_page_crypt`, `t/002_replication.pl` | 12 | base backup, standby from the backup, WAL replay through the hooks, standby crash, promotion, start without a key |
-| `pg_page_crypt`, `t/003_tool.pl` | 27 | the conversion tool with a shared catalog rewritten before the conversion, with tablespaces (and another server version's directory in the same location, which must stay untouched), with a data directory path that contains a quote; refusing to start, without changing anything, if a tablespace is not available or a file has a partial block; `ALTER TABLE` / `ALTER DATABASE ... SET TABLESPACE` on encrypted data |
+| `pg_page_crypt`, `t/003_tool.pl` | 37 | the conversion tool with a shared catalog rewritten before the conversion, with tablespaces (and another server version's directory in the same location, which must stay untouched), with a data directory path that contains a quote; refusing to start, without changing anything, if a tablespace is not available or a file has a partial block, a damaged page or pages written without the module; `ALTER TABLE` / `ALTER DATABASE ... SET TABLESPACE` on encrypted data |
 | `pg_page_crypt`, `t/004_rewind.pl` | 22 | `pg_rewind` of a failed-over primary that has changes of its own, from the data directory and from a running server of the new primary; the rewound server has the data of the new primary, stores it encrypted and continues as its standby |
 | `pg_page_crypt`, `t/005_crash_under_load.pl` | 15 | four crashes (`kill -9` of a backend, immediate shutdown) during a `pgbench` write workload with data much larger than shared buffers; after each, the `pgbench` balances agree and `amcheck` finds no problems |
 | `pg_page_crypt`, `t/006_checksums.pl` | 24 | data checksums disabled with `pg_checksums` before and after the conversion: the server refuses to start with the right hint, and following it loses no data; an unfinished conversion is reported first; `pg_basebackup` reports false checksum failures for encrypted pages, and works with `--no-verify-checksums` |
@@ -75,9 +75,9 @@ In total, per run of `scripts/run-tests.sh`:
 
 | PostgreSQL | Regression suite | Other checks | Total |
 |------------|-----------------:|-------------:|------:|
-| 17 | 229 | 192 | 421 |
-| 18 | 235 | 3 × 201 (`sync`, `worker`, `io_uring`) | 838 |
-| 19 | 243 | 3 × 201 (`sync`, `worker`, `io_uring`) | 846 |
+| 17 | 229 | 202 | 431 |
+| 18 | 235 | 3 × 211 (`sync`, `worker`, `io_uring`) | 868 |
+| 19 | 243 | 3 × 211 (`sync`, `worker`, `io_uring`) | 876 |
 
 The upgrade test runs separately (see below) and has 14 checks for each
 pair of versions.

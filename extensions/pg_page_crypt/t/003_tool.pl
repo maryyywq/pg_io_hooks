@@ -2,7 +2,8 @@
 # rewritten before the conversion, tablespaces (including a directory of
 # another server version in the same location), a data directory path that
 # would need quoting in a shell, and moving encrypted data between
-# tablespaces.  Also that it changes nothing if a tablespace is missing.
+# tablespaces.  Also that it changes nothing if a tablespace is missing or if
+# a file has pages that are damaged or in the wrong form.
 
 use strict;
 use warnings FATAL => 'all';
@@ -88,6 +89,22 @@ append_to_file($partial, 'not a whole block');
 command_fails_like($convert, qr/partial block/, 'a file with a partial block is refused');
 unlink $partial or die "could not remove $partial: $!";
 
+# And for a damaged page: change one byte in the middle of the first block.
+sub flip_byte
+{
+	my ($path, $offset) = @_;
+	open my $fh, '+<:raw', $path or die "could not open $path: $!";
+	seek $fh, $offset, 0;
+	read $fh, my $byte, 1;
+	seek $fh, $offset, 0;
+	print $fh chr(ord($byte) ^ 0xFF);
+	close $fh or die "could not write $path: $!";
+}
+flip_byte("$datadir/$ts_path", 5000);
+command_fails_like($convert, qr/\Q$ts_path\E": 1 invalid pages, the first is block 0\n.*the cluster was not changed/s,
+	'a file with a damaged page is refused');
+flip_byte("$datadir/$ts_path", 5000);
+
 is(slurp_file("$datadir/$pgdb_path"), $pgdb_before, 'the refused runs changed no files');
 ok(!-e "$datadir/pg_page_crypt.converting" && !-e "$datadir/pg_page_crypt.state",
 	'the refused runs left no marker or state file');
@@ -149,5 +166,40 @@ is($node->safe_psql('db2', 'SELECT sum(id) FROM t'), '500500',
 	'the database in the tablespace is readable after decryption');
 ok(raw_has_marker($datadir, $db2_path), 'the files are plaintext again');
 $node->stop;
+
+# ---- Pages written without the module in an encrypted cluster ----
+#
+# The server also starts without the module, and then writes plaintext.
+# Decrypting such pages would destroy them, so the tool must notice.
+my $mixed = PostgreSQL::Test::Cluster->new('mixed');
+$mixed->init(extra => ['--data-checksums']);
+# Autovacuum would only add errors about unreadable tables to the log.
+$mixed->append_conf('postgresql.conf', 'autovacuum = off');
+$mixed->start;
+$mixed->safe_psql('postgres', 'CREATE TABLE t AS SELECT g AS id FROM generate_series(1, 5000) g; VACUUM t');
+$mixed->stop;
+my $decrypt = ['pg_page_crypt_convert', '--decrypt', '-D', $mixed->data_dir, '--key-file', $key];
+command_ok(['pg_page_crypt_convert', '--encrypt', '-D', $mixed->data_dir, '--key-file', $key],
+	'encrypt a cluster');
+$mixed->start;
+$mixed->safe_psql('postgres', 'CREATE TABLE plain AS SELECT g AS id FROM generate_series(1, 5000) g; VACUUM plain');
+my $plain_path = $mixed->safe_psql('postgres', "SELECT pg_relation_filepath('plain')");
+$mixed->stop;
+my $plain_before = slurp_file($mixed->data_dir . "/$plain_path");
+command_fails_like($decrypt, qr/\Q$plain_path\E": \d+ invalid pages.*written without pg_page_crypt/s,
+	'decryption refuses pages written without the module');
+is(slurp_file($mixed->data_dir . "/$plain_path"), $plain_before, 'the plaintext file was not changed');
+ok(!-e $mixed->data_dir . '/pg_page_crypt.converting', 'the refused decryption left no marker');
+
+# The way out: save the data of that table without the module and drop it.
+$mixed->start;
+is($mixed->safe_psql('postgres', 'SELECT sum(id) FROM plain'), '12502500',
+	'the table is still readable without the module');
+$mixed->safe_psql('postgres', 'DROP TABLE plain');
+$mixed->stop;
+command_ok($decrypt, 'decryption works once the table is gone');
+$mixed->start;
+is($mixed->safe_psql('postgres', 'SELECT sum(id) FROM t'), '12502500', 'the encrypted table is intact');
+$mixed->stop;
 
 done_testing();
