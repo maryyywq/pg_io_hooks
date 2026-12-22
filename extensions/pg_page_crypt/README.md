@@ -74,16 +74,26 @@ refuses to start, and nothing is lost yet: run
 The tool needs `pg_controldata` in `PATH`, and refuses to run if the server
 is running or was not shut down cleanly. Before it changes anything, it
 reads all files, and stops if one cannot be converted, if a page is not valid
-(its checksum does not match), or if a tablespace is not available (for
+(its header or checksum is wrong), or if a tablespace is not available (for
 example because its file system is not mounted). So the tool reads the data
 twice.
 
 **Do not start the server without the module while the cluster is
 encrypted.** Nothing prevents it, and what the server writes then is
 plaintext, which it cannot read once the module is loaded again. `--decrypt`
-notices such pages, names the files and changes nothing. To continue, start
-the server without the module once more, save the data of those tables (for
-example with `pg_dump -t`), drop them, and run the tool again.
+notices such pages, names the files and changes nothing. To continue, save the
+data of the affected tables with `pg_dump -t`, drop them, and run the tool
+again. How to start the server for the dump depends on the table:
+
+- A table that was created or completely rewritten without the module can be
+  read only **without** it.
+- A table that was already encrypted and got some plaintext pages needs the
+  module: without it, its old rows cannot be read. The file that the tool names
+  can also belong to the TOAST table or an index of such a table, for example
+  after `ALTER TABLE ... ADD COLUMN` without the module. If the plaintext pages
+  prevent the dump, restore the table from a backup.
+
+**Do not drop a table until its dump has succeeded.**
 
 ## Example
 
