@@ -335,16 +335,25 @@ parse_relfile(const char *name, uint32_t *relnumber, uint32_t *segno,
 }
 
 /*
- * Is this plaintext page valid?  The same rule as in the server, for a block
- * that is not entirely zero: the page has a header and its checksum matches.
+ * Is this plaintext page valid?  The same rule as in PageIsVerified() in the
+ * server, for a block that is not entirely zero: the header looks sane and the
+ * checksum matches.  The checksum alone has only 16 bits, so about one in
+ * 65536 pages in the wrong form would pass.
  */
 static bool
 page_is_valid(PGIOAlignedBlock *page, uint32_t blkno)
 {
+	PageHeader	p = (PageHeader) page->data;
+
 	if (PageIsNew((Page) page->data))
 		return false;
-	return pg_checksum_page(page->data, blkno) ==
-		((PageHeader) page->data)->pd_checksum;
+	if ((p->pd_flags & ~PD_VALID_FLAG_BITS) != 0 ||
+		p->pd_lower > p->pd_upper ||
+		p->pd_upper > p->pd_special ||
+		p->pd_special > BLCKSZ ||
+		p->pd_special != MAXALIGN(p->pd_special))
+		return false;
+	return pg_checksum_page(page->data, blkno) == p->pd_checksum;
 }
 
 /*
