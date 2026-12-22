@@ -761,13 +761,10 @@ main(int argc, char **argv)
 	/* ---- Checking pass: find problems while nothing has been changed ---- */
 	walk_cluster(pgdata, check_file);
 	if (bad_files > 0)
-	{
-		if (do_encrypt)
-			fatal("%llu files have invalid pages; the cluster was not changed",
-				  (unsigned long long) bad_files);
-		fatal("%llu files have pages that are damaged or were written without pg_page_crypt; the cluster was not changed",
-			  (unsigned long long) bad_files);
-	}
+		fatal("%llu files have %s; the cluster was not changed",
+			  (unsigned long long) bad_files,
+			  do_encrypt ? "invalid pages" :
+			  "pages that are damaged or were written without pg_page_crypt");
 
 	/*
 	 * ---- Conversion ----
