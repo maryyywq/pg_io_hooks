@@ -105,6 +105,26 @@ command_fails_like($convert, qr/\Q$ts_path\E": 1 invalid pages, the first is blo
 	'a file with a damaged page is refused');
 flip_byte("$datadir/$ts_path", 5000);
 
+# A page whose checksum matches, but whose header is not sane: set all bits of
+# pd_flags and let pg_checksums compute the checksum.  A page in the wrong
+# form can have a matching checksum by chance.
+my $ts_before = slurp_file("$datadir/$ts_path");
+{
+	open my $fh, '+<:raw', "$datadir/$ts_path" or die "could not open $ts_path: $!";
+	seek $fh, 10, 0;
+	print $fh "\xff\xff";
+	close $fh or die "could not write $ts_path: $!";
+}
+system_or_bail('pg_checksums', '--disable', '--no-sync', '-D', $datadir);
+system_or_bail('pg_checksums', '--enable', '--no-sync', '-D', $datadir);
+command_fails_like($convert, qr/\Q$ts_path\E": 1 invalid pages, the first is block 0\n/,
+	'a page with an invalid header and a matching checksum is refused');
+{
+	open my $fh, '>:raw', "$datadir/$ts_path" or die "could not open $ts_path: $!";
+	print $fh $ts_before;
+	close $fh or die "could not write $ts_path: $!";
+}
+
 is(slurp_file("$datadir/$pgdb_path"), $pgdb_before, 'the refused runs changed no files');
 ok(!-e "$datadir/pg_page_crypt.converting" && !-e "$datadir/pg_page_crypt.state",
 	'the refused runs left no marker or state file');
