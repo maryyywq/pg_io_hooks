@@ -91,7 +91,7 @@ noted, deliberate.
 | `pg_checksums --disable` | changes only `pg_control`, but the server then refuses to start with the module; see the previous line |
 | `pg_rewind` | works if both clusters are encrypted with the same key; if only one is, it succeeds, but the result **cannot be read**. The rewound server needs the same module and key (tested from a data directory and from a running server) |
 | `pg_upgrade` | works from 17 and 18 to 19 (tested with the default `--copy`). Before the upgrade, create the new cluster with data checksums, convert it with `pg_page_crypt_convert` and the same key while it is empty, and configure the module; the old cluster's files are then copied as they are |
-| `pg_combinebackup` | works if all backups of the chain were taken after the conversion. With a full backup from before it, the command succeeds, but the result **cannot be read**, see the [README](../extensions/pg_page_crypt/README.md#backups-and-standbys-from-before-the-conversion) |
+| `pg_combinebackup` | works if all backups of the chain come from servers in the same form (encrypted with the same key), and none is from before the conversion. Otherwise, for example with a full backup from before the conversion or a backup from a plaintext standby, the command succeeds, but the result **cannot be read**, see the [README](../extensions/pg_page_crypt/README.md#backups-and-standbys-from-before-the-conversion) |
 
 #### `pg_basebackup` and checksums
 
