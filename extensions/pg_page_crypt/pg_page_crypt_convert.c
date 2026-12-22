@@ -82,7 +82,7 @@ static char tablespace_version_dir[64];
 
 /* What to do with each relation file: check_file() or convert_file() */
 typedef void (*RelFileFunc) (const char *path, uint32_t relnumber,
-							 uint32_t segno, bool is_map);
+							 uint32_t segno);
 
 static void
 usage(void)
@@ -289,14 +289,12 @@ check_control(const char *pgdata)
 
 /*
  * Parse a relation file name: "<relnumber>[_fsm|_vm|_init][.<segno>]", for
- * example "16384", "16384_fsm", "16384.1" (the second 1 GB segment).  "is_map"
- * tells whether it is a free space map or visibility map, see check_file().
+ * example "16384", "16384_fsm", "16384.1" (the second 1 GB segment).
  * Returns false for any other name: temporary relations ("t3_16384"),
  * "pg_filenode.map", "PG_VERSION" and so on.
  */
 static bool
-parse_relfile(const char *name, uint32_t *relnumber, uint32_t *segno,
-			  bool *is_map)
+parse_relfile(const char *name, uint32_t *relnumber, uint32_t *segno)
 {
 	char	   *end;
 	unsigned long v;
@@ -309,19 +307,12 @@ parse_relfile(const char *name, uint32_t *relnumber, uint32_t *segno,
 		return false;
 	*relnumber = (uint32_t) v;
 	*segno = 0;
-	*is_map = false;
 
 	/* Optional fork suffix; the fork itself does not matter for the cipher. */
 	if (strncmp(end, "_fsm", 4) == 0)
-	{
-		*is_map = true;
 		end += 4;
-	}
 	else if (strncmp(end, "_vm", 3) == 0)
-	{
-		*is_map = true;
 		end += 3;
-	}
 	else if (strncmp(end, "_init", 5) == 0)
 		end += 5;
 
@@ -377,8 +368,10 @@ page_is_valid(PGIOAlignedBlock *page, uint32_t blkno)
  * about all affected files at once; main() stops afterwards.
  */
 static void
-check_file(const char *path, uint32_t relnumber, uint32_t segno, bool is_map)
+check_file(const char *path, uint32_t relnumber, uint32_t segno)
 {
+	const char *name = strrchr(path, '/') + 1;
+	bool		is_map = strstr(name, "_fsm") != NULL || strstr(name, "_vm") != NULL;
 	PGIOAlignedBlock buf;
 	int			fd = open(path, O_RDWR);
 	struct stat st;
@@ -436,7 +429,7 @@ check_file(const char *path, uint32_t relnumber, uint32_t segno, bool is_map)
  * server.
  */
 static void
-convert_file(const char *path, uint32_t relnumber, uint32_t segno, bool is_map)
+convert_file(const char *path, uint32_t relnumber, uint32_t segno)
 {
 	unsigned char buf[BLCKSZ];
 	int			fd = open(path, O_RDWR);
@@ -510,17 +503,16 @@ walk_dbdir(const char *dir, RelFileFunc fn)
 	{
 		uint32_t	relnumber;
 		uint32_t	segno;
-		bool		is_map;
 		char		path[MAXPATH];
 
-		if (!parse_relfile(de->d_name, &relnumber, &segno, &is_map))
+		if (!parse_relfile(de->d_name, &relnumber, &segno))
 			continue;
 
 		/* Same rule as the extension: skip the initdb-created catalogs. */
 		if (relnumber < PAGE_CIPHER_FIRST_RELNUMBER)
 			continue;
 		snprintf(path, sizeof(path), "%s/%s", dir, de->d_name);
-		fn(path, relnumber, segno, is_map);
+		fn(path, relnumber, segno);
 	}
 	closedir(d);
 }
