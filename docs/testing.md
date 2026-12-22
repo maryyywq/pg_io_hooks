@@ -69,16 +69,16 @@ it for every version.
 | `pg_page_crypt`, `t/004_rewind.pl` | 22 | `pg_rewind` of a failed-over primary that has changes of its own, from the data directory and from a running server of the new primary; the rewound server has the data of the new primary, stores it encrypted and continues as its standby |
 | `pg_page_crypt`, `t/005_crash_under_load.pl` | 15 | four crashes (`kill -9` of a backend, immediate shutdown) during a `pgbench` write workload with data much larger than shared buffers; after each, the `pgbench` balances agree and `amcheck` finds no problems |
 | `pg_page_crypt`, `t/006_checksums.pl` | 24 | data checksums disabled with `pg_checksums` before and after the conversion: the server refuses to start with the right hint, and following it loses no data; an unfinished conversion is reported first; `pg_basebackup` reports false checksum failures for encrypted pages, and works with `--no-verify-checksums` |
-| `pg_page_crypt`, `t/007_backup.pl` | 7 | incremental backups restored with `pg_combinebackup`: usable if the full backup was taken after the conversion, not usable if it is older; a plaintext standby follows the primary after its conversion |
+| `pg_page_crypt`, `t/007_backup.pl` | 10 | incremental backups restored with `pg_combinebackup`: usable if the full backup was taken after the conversion, not usable if it is older; a plaintext standby follows the primary after its conversion; the warnings of the tool after both conversions |
 | `tests/hook_chain`, `t/001_chain.pl` | 22 | `pg_io_audit` and `pg_page_crypt` together, in both load orders |
 
 In total, per run of `scripts/run-tests.sh`:
 
 | PostgreSQL | Regression suite | Other checks | Total |
 |------------|-----------------:|-------------:|------:|
-| 17 | 229 | 220 | 449 |
-| 18 | 235 | 3 × 229 (`sync`, `worker`, `io_uring`) | 922 |
-| 19 | 243 | 3 × 229 (`sync`, `worker`, `io_uring`) | 930 |
+| 17 | 229 | 223 | 452 |
+| 18 | 235 | 3 × 232 (`sync`, `worker`, `io_uring`) | 931 |
+| 19 | 243 | 3 × 232 (`sync`, `worker`, `io_uring`) | 939 |
 
 The upgrade test runs separately (see below) and has 14 checks for each
 pair of versions.
