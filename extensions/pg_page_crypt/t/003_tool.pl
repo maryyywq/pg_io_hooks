@@ -89,21 +89,11 @@ append_to_file($partial, 'not a whole block');
 command_fails_like($convert, qr/partial block/, 'a file with a partial block is refused');
 unlink $partial or die "could not remove $partial: $!";
 
-# And for a damaged page: change one byte in the middle of the first block.
-sub flip_byte
-{
-	my ($path, $offset) = @_;
-	open my $fh, '+<:raw', $path or die "could not open $path: $!";
-	seek $fh, $offset, 0;
-	read $fh, my $byte, 1;
-	seek $fh, $offset, 0;
-	print $fh chr(ord($byte) ^ 0xFF);
-	close $fh or die "could not write $path: $!";
-}
-flip_byte("$datadir/$ts_path", 5000);
+# And for a page with a wrong checksum; the second call restores it.
+$node->corrupt_page_checksum($ts_path, 0);
 command_fails_like($convert, qr/\Q$ts_path\E": 1 invalid pages, the first is block 0\n.*the cluster was not changed/s,
 	'a file with a damaged page is refused');
-flip_byte("$datadir/$ts_path", 5000);
+$node->corrupt_page_checksum($ts_path, 0);
 
 # A page whose checksum matches, but whose header is not sane: set all bits of
 # pd_flags and let pg_checksums compute the checksum.  A page in the wrong
