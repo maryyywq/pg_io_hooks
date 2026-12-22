@@ -212,4 +212,40 @@ $mixed->start;
 is($mixed->safe_psql('postgres', 'SELECT sum(id) FROM t'), '12502500', 'the encrypted table is intact');
 $mixed->stop;
 
+# ---- A table with both encrypted and plaintext files ----
+#
+# Adding a column without the module creates a plaintext TOAST table, while
+# the rows of the table itself stay encrypted.
+command_ok(['pg_page_crypt_convert', '--encrypt', '-D', $mixed->data_dir, '--key-file', $key],
+	'encrypt the cluster again');
+$mixed->start;
+$mixed->safe_psql('postgres', 'ALTER TABLE t ADD COLUMN v text');
+my $toast_path = $mixed->safe_psql('postgres', q{
+SELECT pg_relation_filepath(i.indexrelid)
+FROM pg_class c JOIN pg_index i ON i.indrelid = c.reltoastrelid WHERE c.relname = 't'});
+$mixed->stop;
+command_fails_like($decrypt, qr/\Q$toast_path\E": \d+ invalid pages/,
+	'decryption refuses the plaintext TOAST index of an encrypted table');
+
+# The old rows can be saved only with the module.
+my $dump = ['pg_dump', '--table', 't', '--file', "$tmp/t.sql", 'postgres'];
+$mixed->start;
+$mixed->command_fails_like($dump, qr/invalid page/, 'the table cannot be dumped without the module');
+$mixed->stop;
+$mixed->append_conf('postgresql.conf', qq{
+shared_preload_libraries = 'pg_page_crypt'
+pg_page_crypt.key_file = '$key'
+});
+$mixed->start;
+$mixed->command_ok($dump, 'the table can be dumped with the module');
+$mixed->safe_psql('postgres', 'DROP TABLE t');
+$mixed->stop;
+command_ok($decrypt, 'decryption works once the mixed table is gone');
+$mixed->append_conf('postgresql.conf', "shared_preload_libraries = ''");
+$mixed->start;
+$mixed->command_ok(['psql', '--no-psqlrc', '--quiet', '--file', "$tmp/t.sql", 'postgres'],
+	'the dump is restored');
+is($mixed->safe_psql('postgres', 'SELECT sum(id) FROM t'), '12502500', 'the old rows are saved');
+$mixed->stop;
+
 done_testing();
