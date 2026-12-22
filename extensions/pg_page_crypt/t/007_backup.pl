@@ -4,9 +4,9 @@
 # The conversion changes the files without writing WAL.  Whatever finds the
 # changed blocks through the WAL does not notice it: an incremental backup
 # contains only the blocks changed since the previous backup, and
-# pg_combinebackup takes all others from that one.  So a chain of backups
-# works if all of them were taken after the conversion, and gives a mixture of
-# plaintext and ciphertext if the full backup is older.  A standby, in
+# pg_combinebackup takes all others from that one.  So a chain of backups of
+# one server works if all of them were taken after its conversion, and gives a
+# mixture of plaintext and ciphertext if the full backup is older.  A standby, in
 # contrast, only replays WAL, which is plaintext, and is not affected.
 
 use strict;

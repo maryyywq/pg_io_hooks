@@ -104,18 +104,22 @@ The conversion, in either direction, changes the files without writing WAL.
 What relies on the WAL to find changed blocks does not notice it, and
 **mixes plaintext and ciphertext without reporting an error**:
 
-- **Incremental backups.** Take a new full backup after the conversion. An
-  incremental backup based on an older one seems to work, and
-  `pg_combinebackup` and `pg_verifybackup` succeed, but the tables in the
-  restored cluster cannot be read.
+- **Incremental backups.** All backups of a chain must come from servers in
+  the same form (encrypted with the same key, or all plaintext), and none may
+  be from before the conversion of its server. So take a new full backup after
+  the conversion, and do not combine backups of an encrypted primary with
+  those of a plaintext standby. Otherwise `pg_combinebackup` and
+  `pg_verifybackup` succeed, but the tables in the restored cluster cannot be
+  read.
 - **`pg_rewind`.** Use it only if both clusters are encrypted with the same
   key, or both are not encrypted. Otherwise it reports success, but the
   rewound cluster cannot be read; build it again from a base backup.
 
 Standbys and full backups are not affected, but keep the form they have. A
 plaintext standby follows an encrypted primary without the module, as the WAL
-is plaintext. The tool does not convert standbys; to get an encrypted one,
-build it from a new base backup.
+is plaintext. Backups taken from such a standby are plaintext too, also after
+the conversion of the primary. The tool does not convert standbys; to get an
+encrypted one, build it from a new base backup of the encrypted primary.
 
 ## Example
 
@@ -194,8 +198,9 @@ $ grep -a -c 'card 5500' $PGDATA/base/5/16384
     large cluster it can report false checksum failures. The option also
     turns off the check of the system catalogs, which are not encrypted (see
     [docs/limitations.md](../../docs/limitations.md#pg_basebackup-and-checksums)).
-  - `pg_combinebackup` works if all backups of the chain were taken after the
-    conversion.
+  - `pg_combinebackup` works if all backups of the chain come from servers in
+    the same form, and none is from before the conversion (see
+    [above](#backups-and-standbys-from-before-the-conversion)).
   - `pg_rewind` works if both clusters are encrypted: it copies blocks of the same relation files and
     block numbers, which the same key decrypts. The rewound server needs
     the same module and key, as a standby does.
