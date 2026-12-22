@@ -5,11 +5,11 @@
  *		pg_page_crypt extension.
  *
  * Why this tool exists: initdb creates a cluster without the extension, so
- * its files are plaintext, and a plaintext page cannot be told apart from an
- * encrypted one.  The cluster is therefore converted once, while the server
- * is stopped.  After that, every page of an encrypted file is ciphertext and
- * the extension (which checks the state file written here) decrypts it on
- * the fly.
+ * its files are plaintext, and the server cannot tell a plaintext page from
+ * an encrypted one when it reads it.  The cluster is therefore converted
+ * once, while the server is stopped.  After that, every page of an encrypted
+ * file is ciphertext and the extension (which checks the state file written
+ * here) decrypts it on the fly.
  *
  * What is converted: the same files the extension handles, namely relation
  * files with a file number of 16384 or more, all forks and all segments, in
