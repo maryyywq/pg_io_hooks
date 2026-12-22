@@ -394,6 +394,11 @@ check_file(const char *path, uint32_t relnumber, uint32_t segno, bool is_map)
 	if (st.st_size % BLCKSZ != 0)
 		fatal("\"%s\" has a partial block at its end", path);
 
+#ifdef POSIX_FADV_SEQUENTIAL
+	/* Only a hint for more readahead, so a failure does not matter. */
+	(void) posix_fadvise(fd, 0, 0, POSIX_FADV_SEQUENTIAL);
+#endif
+
 	for (off = 0; !is_map && off < st.st_size; off += BLCKSZ, blkno++)
 	{
 		ssize_t		n = pread(fd, buf.data, BLCKSZ, off);
