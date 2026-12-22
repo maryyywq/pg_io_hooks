@@ -46,7 +46,8 @@ $primary->wait_for_catchup($standby);
 # ---- Conversion ----
 $primary->stop;
 command_like(['pg_page_crypt_convert', '--encrypt', '-D', $primary->data_dir, '--key-file', $key],
-	qr/encrypted\n.*take a new full backup/s, 'the tool asks for a new full backup');
+	qr/encrypted\n.*take a new full backup.*\none that is not encrypted with the same key\.\n/s,
+	'the tool asks for a new full backup');
 $primary->append_conf('postgresql.conf', $module_conf);
 $primary->start;
 
@@ -86,5 +87,10 @@ isnt($ret, 0, 'a chain of backups across the conversion is not usable');
 like($err, qr/invalid page/, 'its old blocks are in the wrong form');
 $mixed->stop;
 
+# ---- The way back ----
 $primary->stop;
+command_like(['pg_page_crypt_convert', '--decrypt', '-D', $primary->data_dir, '--key-file', $key],
+	qr/decrypted\n.*take a new full backup.*\none that is encrypted\.\n/s,
+	'after decryption the tool warns about encrypted clusters');
+
 done_testing();
