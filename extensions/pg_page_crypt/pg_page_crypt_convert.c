@@ -806,7 +806,7 @@ main(int argc, char **argv)
 	 */
 	printf("\nBackups taken before now cannot be the base of an incremental backup:\n"
 		   "take a new full backup.  Do not use pg_rewind between this cluster and\n"
-		   "one that is not %s with the same key.\n",
-		   do_encrypt ? "encrypted" : "decrypted");
+		   "one that is %s.\n",
+		   do_encrypt ? "not encrypted with the same key" : "encrypted");
 	return 0;
 }
