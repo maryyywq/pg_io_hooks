@@ -68,8 +68,8 @@ noted, deliberate.
 - **Conversion is offline and not crash safe.** The cluster must be shut down
   cleanly; the tool works in place, so take a backup first. An interrupted
   conversion leaves a marker file, and the server refuses to start.
-- **The conversion needs valid pages.** The tool checks the page checksums of
-  all files first and refuses to start if one does not match, both for
+- **The conversion needs valid pages.** The tool checks the page headers and
+  checksums of all files first and refuses to start if one is wrong, both for
   `--encrypt` and for `--decrypt`. There is no option to skip damaged pages.
   Free space maps and visibility maps are not checked, because the server
   repairs them by itself.
