@@ -13,7 +13,8 @@ PG_VERSION=18 scripts/run-tests.sh    # or 18, or 17
 The script runs every step below and prints a summary; its exit status is
 non-zero if any step failed. `SKIP_CORE=1` skips the PostgreSQL regression
 suite, which takes a few minutes. The same script runs in the CI workflow
-(`.github/workflows/ci.yml`) on every push, for each of the three versions.
+(`.github/workflows/ci.yml`) for pull requests and pushes to `main`, for each
+of the three versions.
 
 On PostgreSQL 18 and 19 reads complete asynchronously, in a way that depends
 on `io_method`, so every step except the regression suite runs once for each
@@ -122,7 +123,7 @@ PostgreSQL, applying the patches), with debug builds (assertions enabled).
 - Logical replication with an encrypted cluster, and `pg_rewind` between an
   encrypted and a plaintext cluster (checked by hand: the result cannot be
   read).
-- `pg_upgrade` with `--link`, `--clone` or `--swap`; only the default copy
-  mode is tested.
+- `pg_upgrade` with `--link` or `--swap` (checked by hand from 18 to 19: both
+  work) and with `--clone`; the test uses only the default copy mode.
 - Servers built without OpenSSL, other platforms, other PostgreSQL versions
   (including other minor releases of 18 and 19 than the base of the patches).

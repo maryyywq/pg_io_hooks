@@ -95,9 +95,9 @@ static smgr_extend_hook_type prev_extend_hook = NULL;
 /*
  * Output buffers of the write and extend hooks.
  *
- * The write hook must not change the buffer it is given: when data checksums
- * are off that buffer is the live shared buffer, which other processes may
- * be reading.  So it encrypts into a buffer of its own and returns that.
+ * The write hook must not change the buffer it is given: it can be the live
+ * shared buffer, which other processes may be reading (always on PostgreSQL
+ * 19; before, only when data checksums are off).  So it encrypts into a buffer of its own and returns that.
  * The buffers are static, so nothing is allocated at write time, and aligned
  * for direct I/O.  smgr.h guarantees that a single call writes at most
  * MAX_IO_COMBINE_LIMIT blocks, and that the returned buffers only have to

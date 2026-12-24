@@ -154,9 +154,10 @@ must be written instead of `buffers`; return the argument unchanged if the
 hook does not transform the data.
 
 The hook **must not modify the buffers it is given.** A buffer passed to a
-write can be the live shared buffer (this is the case when data checksums are
-disabled), which other processes may be reading at that moment. Encrypt into a buffer of your own
-and return that.
+write can be the live shared buffer, which other processes may be reading at
+that moment. On PostgreSQL 19 this is always so; on 17 and 18 only when data
+checksums are disabled, as otherwise the server writes a copy of the page.
+Encrypt into a buffer of your own and return that.
 
 Rules for the returned memory:
 
