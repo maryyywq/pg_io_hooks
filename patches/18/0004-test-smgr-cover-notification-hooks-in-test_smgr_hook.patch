@@ -1,4 +1,4 @@
-From 64961deebed0a78b05f4ec68b6137bcb282d9e75 Mon Sep 17 00:00:00 2001
+From 0436466f2f2310c8bc91c85c2462a779fad58746 Mon Sep 17 00:00:00 2001
 From: Maria <mk902589@yandex.ru>
 Date: Fri, 13 Nov 2026 00:25:11 +0700
 Subject: [PATCH 4/7] test(smgr): cover notification hooks in test_smgr_hooks
@@ -8,9 +8,9 @@ events of user relations, and a TAP test that checks every notification
 hook is called.
 ---
  src/test/modules/test_smgr_hooks/meson.build  |  1 +
- .../modules/test_smgr_hooks/t/002_events.pl   | 72 ++++++++++++++
+ .../modules/test_smgr_hooks/t/002_events.pl   | 92 ++++++++++++++++++
  .../modules/test_smgr_hooks/test_smgr_hooks.c | 97 +++++++++++++++++++
- 3 files changed, 170 insertions(+)
+ 3 files changed, 190 insertions(+)
  create mode 100644 src/test/modules/test_smgr_hooks/t/002_events.pl
 
 diff --git a/src/test/modules/test_smgr_hooks/meson.build b/src/test/modules/test_smgr_hooks/meson.build
@@ -27,10 +27,10 @@ index ce39b4cabbf..90786dce3f5 100644
  }
 diff --git a/src/test/modules/test_smgr_hooks/t/002_events.pl b/src/test/modules/test_smgr_hooks/t/002_events.pl
 new file mode 100644
-index 00000000000..dbb3a6878cf
+index 00000000000..b8287986792
 --- /dev/null
 +++ b/src/test/modules/test_smgr_hooks/t/002_events.pl
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,92 @@
 +# Copyright (c) 2025, PostgreSQL Global Development Group
 +
 +# Test the smgr notification hooks (create, zeroextend, sync, truncate,
@@ -100,6 +100,26 @@ index 00000000000..dbb3a6878cf
 +$node->safe_psql('postgres', 'DROP TABLE ev2');
 +ok(log_has(qr/test_smgr_hooks: unlink rel $ev2 redo 0/),
 +	'unlink hook is called');
++
++# WAL replay asks for the file of every block it changes to be created.  The
++# create hook must be called only if that really creates the file: here for
++# redo1, whose file is lost in the crash, but not for redo2.
++$node->safe_psql('postgres', 'CHECKPOINT');
++$node->safe_psql('postgres', "CREATE TABLE redo$_ (id int)") foreach (1, 2);
++$node->safe_psql('postgres', "INSERT INTO redo$_ SELECT generate_series(1, 5000)") foreach (1, 2);
++my @redo = map { filenode("redo$_") } (1, 2);
++my $path = $node->safe_psql('postgres', "SELECT pg_relation_filepath('redo1')");
++$node->stop('immediate');
++unlink $node->data_dir . "/$path" or die "could not remove $path: $!";
++my $log_offset = -s $node->logfile;
++$node->start;
++my $log = slurp_file($node->logfile, $log_offset);
++is(scalar(() = $log =~ /test_smgr_hooks: create rel $redo[0] fork 0 redo 1/g),
++	1, 'create hook is called once for a file created by WAL replay');
++unlike($log, qr/test_smgr_hooks: create rel $redo[1] fork 0/,
++	'create hook is not called by WAL replay for an existing file');
++is($node->safe_psql('postgres', 'SELECT count(*) FROM redo1'),
++	'5000', 'the lost file is restored');
 +
 +$node->stop;
 +done_testing();

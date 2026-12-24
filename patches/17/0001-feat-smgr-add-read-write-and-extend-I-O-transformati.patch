@@ -1,7 +1,7 @@
-From 903f8be7079100b2efa36220be7c7d18045f6b55 Mon Sep 17 00:00:00 2001
+From a90aec0d32ecfc5f5ab766cb3a2432ccf5072743 Mon Sep 17 00:00:00 2001
 From: Maria <mk902589@yandex.ru>
 Date: Fri, 13 Nov 2026 00:17:55 +0700
-Subject: [PATCH 1/6] feat(smgr): add read, write and extend I/O transformation
+Subject: [PATCH 1/7] feat(smgr): add read, write and extend I/O transformation
  hooks
 
 Add smgr_read_hook, smgr_write_hook and smgr_extend_hook, called from

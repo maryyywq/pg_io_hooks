@@ -209,7 +209,10 @@ typedef void (*smgr_unlink_hook_type) (RelFileLocatorBackend rlocator,
   critical section, so this hook **must not allocate memory or raise an
   error.**
 - **`smgr_create_hook`** is called after the storage of a fork was created.
-  `isRedo` is true during WAL replay.
+  `isRedo` is true during WAL replay. Replay asks for the file of every block
+  it changes to be created, but the hook is called only if the file did not
+  exist yet. So after a crash it does not report files that are already on
+  disk.
 - **`smgr_unlink_hook`** is called before the files of a fork are removed,
   once for **every** fork number, whether or not that fork exists. Unlinking
   happens after the outcome of the transaction is decided, so this hook
