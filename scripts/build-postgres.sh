@@ -143,8 +143,18 @@ if [ "$PG_VERSION" -ge 18 ]; then
     esac
 fi
 
+# Object files do not depend on CFLAGS, so make would keep those of the other
+# build type.
+if [ -f "$OBJ/.pg_io_hooks-build-type" ] &&
+    [ "$(cat "$OBJ/.pg_io_hooks-build-type")" != "$BUILD_TYPE" ]; then
+    echo "error: $OBJ has a $(cat "$OBJ/.pg_io_hooks-build-type") build;" >&2
+    echo "       remove it, or use another WORKDIR for the $BUILD_TYPE build" >&2
+    exit 1
+fi
+
 echo "==> Configuring ($BUILD_TYPE build) in $OBJ"
 mkdir -p "$OBJ"
+echo "$BUILD_TYPE" > "$OBJ/.pg_io_hooks-build-type"
 (
     cd "$OBJ"
     "$SRC/configure" \
