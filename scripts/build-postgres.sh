@@ -150,6 +150,7 @@ mkdir -p "$OBJ"
     "$SRC/configure" \
         --prefix="$PREFIX" \
         --enable-tap-tests \
+        --enable-depend \
         --with-openssl \
         "${CONFIGURE_FLAGS[@]}" \
         CFLAGS="$CFLAGS" \
