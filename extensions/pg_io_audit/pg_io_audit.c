@@ -553,6 +553,9 @@ pg_io_audit_get_trace(PG_FUNCTION_ARGS)
 		Datum		values[10];
 		bool		nulls[10] = {false};
 
+		/* The trace can have millions of entries. */
+		CHECK_FOR_INTERRUPTS();
+
 		/*
 		 * Read the slot like a sequence lock: check that it holds event idx,
 		 * copy it, and check again that it still does.  Otherwise a writer
