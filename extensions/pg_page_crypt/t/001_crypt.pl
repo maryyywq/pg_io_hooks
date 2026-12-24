@@ -49,8 +49,7 @@ $node->stop;
 
 ok(raw_has_marker($datadir, $t_path), 'baseline: the table file is plaintext');
 
-# The tool refuses to run on a running or unclean cluster is covered by the
-# checks below; first a wrong invocation.
+# Wrong invocations.
 command_fails(['pg_page_crypt_convert', '--encrypt', '-D', $datadir],
 	'the tool needs a key file');
 command_ok(['pg_page_crypt_convert', '--help'], 'the tool shows its help');
@@ -105,6 +104,9 @@ ok(!raw_has_marker($datadir, $t2_path), 'a new table is encrypted');
 # recovery, so it must decrypt the same way in every fork.
 $node->safe_psql('postgres', "INSERT INTO u VALUES (1000, 'x')");
 $node->stop('immediate');
+command_fails_like(['pg_page_crypt_convert', '--decrypt', '-D', $datadir, '--key-file', $key],
+	qr/not shut down cleanly/, 'the tool refuses a cluster that was not shut down cleanly');
+# The lock file of the crashed server must not get in the way of recovery.
 $node->start;
 is($node->safe_psql('postgres', "SELECT count(*) FROM t"), '6000', 'rows survive crash recovery');
 is($node->safe_psql('postgres', "SELECT count(*) FROM u"), '0', 'unlogged table is reset and usable');
