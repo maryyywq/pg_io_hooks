@@ -1,4 +1,4 @@
-From a2b9b401e89a127fd71bf2171fbe8bfadbcc9679 Mon Sep 17 00:00:00 2001
+From e0e481a13eefc14fa9ec8946758229fe5145d567 Mon Sep 17 00:00:00 2001
 From: Maria <mk902589@yandex.ru>
 Date: Fri, 13 Nov 2026 00:27:47 +0700
 Subject: [PATCH 5/7] chore: add smgr hook typedefs to typedefs.list
