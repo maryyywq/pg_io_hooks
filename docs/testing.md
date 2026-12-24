@@ -61,25 +61,26 @@ it for every version.
 |------|-------:|---------------|
 | PostgreSQL regression suite (`make check`) | 229 / 235 / 243 | the patched server, with no hook set, passes the standard tests (17 / 18 / 19) |
 | `test_smgr_hooks`, `t/001_transform.pl` | 10 | read, write and extend hooks: data is stored transformed, read back correctly, survives a restart and crash recovery, and is rejected when the module is not loaded |
-| `test_smgr_hooks`, `t/002_events.pl` | 6 | the notification hooks (create, zeroextend, sync, truncate, unlink) are called |
+| `test_smgr_hooks`, `t/002_events.pl` | 9 | the notification hooks (create, zeroextend, sync, truncate, unlink) are called; WAL replay calls the create hook only for files that it really creates |
 | `test_smgr_hooks`, `t/003_read_errors.pl` | 3 / 12 | a failure reported by the read hook fails the read with an error, and the data is read again once the hook succeeds; on 18 and 19 for each `io_method` (17 / 18 and 19) |
-| `pg_io_audit`, `t/001_audit.pl` | 15 | counters, trace, reset and privileges |
-| `pg_page_crypt`, `t/001_crypt.pl` | 36 | conversion in both directions, reading and writing, crash recovery, unlogged relations, `VACUUM FULL`, `CLUSTER`, `REINDEX`, `CREATE DATABASE`, wrong key, missing conversion, unfinished conversion, refusing clusters without checksums |
+| `test_smgr_hooks`, `t/004_temp_tables.pl` | 3 / 9 | a temporary table is read correctly, and nothing crashes, while another session waits for reads of the same backend; on 18 and 19 for each `io_method` (17 / 18 and 19) |
+| `pg_io_audit`, `t/001_audit.pl` | 17 | counters, trace, reset, privileges and loading without `shared_preload_libraries` |
+| `pg_page_crypt`, `t/001_crypt.pl` | 43 | wrong arguments of the tool, conversion in both directions, reading and writing, crash recovery, unlogged relations, `VACUUM FULL`, `CLUSTER`, `REINDEX`, `CREATE DATABASE`, wrong key, missing conversion, unfinished conversion, refusing clusters without checksums or after a crash |
 | `pg_page_crypt`, `t/002_replication.pl` | 12 | base backup, standby from the backup, WAL replay through the hooks, standby crash, promotion, start without a key |
-| `pg_page_crypt`, `t/003_tool.pl` | 48 | the conversion tool with a shared catalog rewritten before the conversion, with tablespaces (and another server version's directory in the same location, which must stay untouched), with a data directory path that contains a quote; refusing to start, without changing anything, if a tablespace is not available or a file has a partial block, a damaged page, a page with an invalid header or pages written without the module, and saving the data of such tables; `ALTER TABLE` / `ALTER DATABASE ... SET TABLESPACE` on encrypted data |
+| `pg_page_crypt`, `t/003_tool.pl` | 54 | the conversion tool with a shared catalog rewritten before the conversion, with tablespaces (and another server version's directory in the same location, which must stay untouched), with a data directory path that contains a quote; refusing to start, without changing anything, if a tablespace is not available or a file has a partial block, a damaged page, a page with an invalid header or pages written without the module, and saving the data of such tables; `ALTER TABLE` / `ALTER DATABASE ... SET TABLESPACE` on encrypted data; no server can start while the tool is working |
 | `pg_page_crypt`, `t/004_rewind.pl` | 22 | `pg_rewind` of a failed-over primary that has changes of its own, from the data directory and from a running server of the new primary; the rewound server has the data of the new primary, stores it encrypted and continues as its standby |
 | `pg_page_crypt`, `t/005_crash_under_load.pl` | 15 | four crashes (`kill -9` of a backend, immediate shutdown) during a `pgbench` write workload with data much larger than shared buffers; after each, the `pgbench` balances agree and `amcheck` finds no problems |
 | `pg_page_crypt`, `t/006_checksums.pl` | 24 | data checksums disabled with `pg_checksums` before and after the conversion: the server refuses to start with the right hint, and following it loses no data; an unfinished conversion is reported first; `pg_basebackup` reports false checksum failures for encrypted pages, and works with `--no-verify-checksums` |
-| `pg_page_crypt`, `t/007_backup.pl` | 10 | incremental backups restored with `pg_combinebackup`: usable if the full backup was taken after the conversion, not usable if it is older; a plaintext standby follows the primary after its conversion; the warnings of the tool after both conversions |
+| `pg_page_crypt`, `t/007_backup.pl` | 12 | incremental backups restored with `pg_combinebackup`: usable if the full backup was taken after the conversion, not usable if it is older; a plaintext standby follows the primary after its conversion, and is refused by the tool; the warnings of the tool after both conversions |
 | `tests/hook_chain`, `t/001_chain.pl` | 22 | `pg_io_audit` and `pg_page_crypt` together, in both load orders |
 
 In total, per run of `scripts/run-tests.sh`:
 
 | PostgreSQL | Regression suite | Other checks | Total |
 |------------|-----------------:|-------------:|------:|
-| 17 | 229 | 223 | 452 |
-| 18 | 235 | 3 × 232 (`sync`, `worker`, `io_uring`) | 931 |
-| 19 | 243 | 3 × 232 (`sync`, `worker`, `io_uring`) | 939 |
+| 17 | 229 | 246 | 475 |
+| 18 | 235 | 3 × 261 (`sync`, `worker`, `io_uring`) | 1018 |
+| 19 | 243 | 3 × 261 (`sync`, `worker`, `io_uring`) | 1026 |
 
 The upgrade test runs separately (see below) and has 14 checks for each
 pair of versions.
