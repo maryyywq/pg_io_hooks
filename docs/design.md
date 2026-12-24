@@ -95,7 +95,11 @@ process than the one that started the read: an I/O worker, or with
 contract of the read hook: it gets the `RelFileLocatorBackend` instead of an
 `SMgrRelation` (which need not exist in that process), and it cannot raise
 an error, so it returns the number of blocks it processed and the callback
-turns a failure into an I/O error with its own message. The same API is used
+turns a failure into an I/O error with its own message. Temporary relations
+are the exception: their buffers are in the private memory of the backend that
+owns them, so the hook runs in the local completion callback, which is always
+called in that backend, as the buffer manager does for local buffers. The same
+API is used
 on PostgreSQL 17, where the hook is simply called at the end of
 `smgrreadv()`, so that an extension needs no version-specific code.
 

@@ -1,7 +1,7 @@
-From 17d3aa39ead4a3a5b7ce1c9b21382cae9ffc98c9 Mon Sep 17 00:00:00 2001
+From ce58d3f0b86bcde3c5a6596aa02a92061210ac4f Mon Sep 17 00:00:00 2001
 From: Maria <mk902589@yandex.ru>
 Date: Fri, 13 Nov 2026 00:21:06 +0700
-Subject: [PATCH 2/6] test(smgr): add test_smgr_hooks module
+Subject: [PATCH 2/7] test(smgr): add test_smgr_hooks module
 
 Add a test module that installs the smgr read, write and extend hooks and
 XORs the blocks of user relations with a per-block key.  The TAP test

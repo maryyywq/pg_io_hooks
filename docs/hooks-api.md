@@ -124,7 +124,9 @@ called from the completion callback of the read, which:
   the hook must use only its arguments, state that `_PG_init()` set up (which
   every process inherits from the postmaster), and shared memory. This is
   also why it gets a `RelFileLocatorBackend` and not an `SMgrRelation`: the
-  relation need not be open in that process;
+  relation need not be open in that process. The buffers of temporary
+  relations are private to one backend, so for them the hook always runs in
+  that backend;
 - only sees the blocks that were actually read. After a short read the
   caller starts another read for the rest, and the hook is called again for
   those blocks.

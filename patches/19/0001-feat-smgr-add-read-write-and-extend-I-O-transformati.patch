@@ -1,7 +1,7 @@
-From 1c995fb679b5c6068d860d3997e63848cd984fa7 Mon Sep 17 00:00:00 2001
+From 5d1b51917542ed51cd659613f9b44408f788367c Mon Sep 17 00:00:00 2001
 From: Maria <mk902589@yandex.ru>
 Date: Fri, 13 Nov 2026 00:17:55 +0700
-Subject: [PATCH 1/6] feat(smgr): add read, write and extend I/O transformation
+Subject: [PATCH 1/7] feat(smgr): add read, write and extend I/O transformation
  hooks
 
 Add smgr_read_hook, smgr_write_hook and smgr_extend_hook, called from
@@ -24,10 +24,10 @@ hooks always see the plaintext page.  With no hook registered the
 behavior is unchanged.
 ---
  src/backend/storage/aio/aio_callback.c |   2 +
- src/backend/storage/smgr/smgr.c        | 142 +++++++++++++++++++++++++
+ src/backend/storage/smgr/smgr.c        | 177 +++++++++++++++++++++++++
  src/include/storage/aio.h              |   2 +
- src/include/storage/smgr.h             | 100 +++++++++++++++++
- 4 files changed, 246 insertions(+)
+ src/include/storage/smgr.h             | 101 ++++++++++++++
+ 4 files changed, 282 insertions(+)
 
 diff --git a/src/backend/storage/aio/aio_callback.c b/src/backend/storage/aio/aio_callback.c
 index 206b81f5028..74d12f8a1a7 100644
@@ -43,7 +43,7 @@ index 206b81f5028..74d12f8a1a7 100644
  
  	CALLBACK_ENTRY(PGAIO_HCB_LOCAL_BUFFER_READV, aio_local_buffer_readv_cb),
 diff --git a/src/backend/storage/smgr/smgr.c b/src/backend/storage/smgr/smgr.c
-index 5391640d861..050af0f988e 100644
+index 5391640d861..112f6279d24 100644
 --- a/src/backend/storage/smgr/smgr.c
 +++ b/src/backend/storage/smgr/smgr.c
 @@ -67,6 +67,7 @@
@@ -54,7 +54,7 @@ index 5391640d861..050af0f988e 100644
  #include "storage/bufmgr.h"
  #include "storage/ipc.h"
  #include "storage/md.h"
-@@ -161,7 +162,17 @@ static HTAB *SMgrRelationHash = NULL;
+@@ -161,7 +162,20 @@ static HTAB *SMgrRelationHash = NULL;
  
  static dlist_head unpinned_relns;
  
@@ -64,28 +64,32 @@ index 5391640d861..050af0f988e 100644
 +smgr_extend_hook_type smgr_extend_hook = NULL;
 +
  /* local function prototypes */
-+static PgAioResult smgr_readv_complete(PgAioHandle *ioh,
-+									   PgAioResult prior_result,
-+									   uint8 cb_data);
++static PgAioResult smgr_readv_complete_shared(PgAioHandle *ioh,
++											  PgAioResult prior_result,
++											  uint8 cb_data);
++static PgAioResult smgr_readv_complete_local(PgAioHandle *ioh,
++											 PgAioResult prior_result,
++											 uint8 cb_data);
 +static void smgr_readv_report(PgAioResult result, const PgAioTargetData *td,
 +							  int elevel);
  static void smgrshutdown(int code, Datum arg);
  static void smgrdestroy(SMgrRelation reln);
  
-@@ -175,6 +186,12 @@ const PgAioTargetInfo aio_smgr_target_info = {
+@@ -175,6 +189,13 @@ const PgAioTargetInfo aio_smgr_target_info = {
  	.describe_identity = smgr_aio_describe_identity,
  };
  
 +/* AIO callback that calls smgr_read_hook for asynchronous reads */
 +const PgAioHandleCallbacks aio_smgr_readv_cb = {
-+	.complete_shared = smgr_readv_complete,
++	.complete_shared = smgr_readv_complete_shared,
++	.complete_local = smgr_readv_complete_local,
 +	.report = smgr_readv_report,
 +};
 +
  
  /*
   * smgrinit(), smgrshutdown() -- Initialize or shut down storage
-@@ -622,6 +639,10 @@ smgrextend(SMgrRelation reln, ForkNumber forknum, BlockNumber blocknum,
+@@ -622,6 +643,10 @@ smgrextend(SMgrRelation reln, ForkNumber forknum, BlockNumber blocknum,
  {
  	HOLD_INTERRUPTS();
  
@@ -96,7 +100,7 @@ index 5391640d861..050af0f988e 100644
  	smgrsw[reln->smgr_which].smgr_extend(reln, forknum, blocknum,
  										 buffer, skipFsync);
  
-@@ -721,10 +742,24 @@ void
+@@ -721,10 +746,24 @@ void
  smgrreadv(SMgrRelation reln, ForkNumber forknum, BlockNumber blocknum,
  		  void **buffers, BlockNumber nblocks)
  {
@@ -121,7 +125,7 @@ index 5391640d861..050af0f988e 100644
  }
  
  /*
-@@ -755,12 +790,114 @@ smgrstartreadv(PgAioHandle *ioh,
+@@ -755,12 +794,145 @@ smgrstartreadv(PgAioHandle *ioh,
  			   void **buffers, BlockNumber nblocks)
  {
  	HOLD_INTERRUPTS();
@@ -144,8 +148,9 @@ index 5391640d861..050af0f988e 100644
  }
  
 +/*
-+ * AIO completion callback for smgrstartreadv(), registered when
-+ * smgr_read_hook is set.  It passes the blocks that were read to the hook.
++ * Pass the blocks read by smgrstartreadv() to smgr_read_hook.  Common code of
++ * the two completion callbacks below, which are registered when the hook is
++ * set.
 + *
 + * Like all completion callbacks this runs in a critical section, and possibly
 + * in a different process than the one that started the read, so it has only
@@ -153,7 +158,7 @@ index 5391640d861..050af0f988e 100644
 + * relation from its target data.
 + */
 +static PgAioResult
-+smgr_readv_complete(PgAioHandle *ioh, PgAioResult prior_result, uint8 cb_data)
++smgr_readv_complete(PgAioHandle *ioh, PgAioResult prior_result)
 +{
 +	PgAioTargetData *td = pgaio_io_get_target_data(ioh);
 +	PgAioResult result = prior_result;
@@ -191,8 +196,7 @@ index 5391640d861..050af0f988e 100644
 +	}
 +
 +	rlocator.locator = td->smgr.rlocator;
-+	rlocator.backend = td->smgr.is_temp ? pgaio_io_get_owner(ioh) :
-+		INVALID_PROC_NUMBER;
++	rlocator.backend = td->smgr.is_temp ? MyProcNumber : INVALID_PROC_NUMBER;
 +
 +	done = smgr_read_hook(rlocator, td->smgr.forkNum, td->smgr.blockNum,
 +						  buffers, nblocks);
@@ -212,6 +216,37 @@ index 5391640d861..050af0f988e 100644
 +	}
 +
 +	return result;
++}
++
++/*
++ * Completion callback for relations in shared buffers, called in the process
++ * that completed the read.
++ *
++ * Temporary relations are left to smgr_readv_complete_local(): their buffers
++ * are in the private memory of the process that started the read, and with
++ * io_method=io_uring another process may complete it.
++ */
++static PgAioResult
++smgr_readv_complete_shared(PgAioHandle *ioh, PgAioResult prior_result,
++						   uint8 cb_data)
++{
++	if (pgaio_io_get_target_data(ioh)->smgr.is_temp)
++		return prior_result;
++	return smgr_readv_complete(ioh, prior_result);
++}
++
++/*
++ * Completion callback for temporary relations, called in the process that
++ * started the read.  The buffer manager also handles local buffers in its
++ * local callback, which runs after this one.
++ */
++static PgAioResult
++smgr_readv_complete_local(PgAioHandle *ioh, PgAioResult prior_result,
++						  uint8 cb_data)
++{
++	if (!pgaio_io_get_target_data(ioh)->smgr.is_temp)
++		return prior_result;
++	return smgr_readv_complete(ioh, prior_result);
 +}
 +
 +/*
@@ -236,7 +271,7 @@ index 5391640d861..050af0f988e 100644
  /*
   * smgrwritev() -- Write the supplied buffers out.
   *
-@@ -792,6 +929,11 @@ smgrwritev(SMgrRelation reln, ForkNumber forknum, BlockNumber blocknum,
+@@ -792,6 +964,11 @@ smgrwritev(SMgrRelation reln, ForkNumber forknum, BlockNumber blocknum,
  		   const void **buffers, BlockNumber nblocks, bool skipFsync)
  {
  	HOLD_INTERRUPTS();
@@ -262,10 +297,10 @@ index ec543b78409..93048f55f1c 100644
  
  	PGAIO_HCB_LOCAL_BUFFER_READV,
 diff --git a/src/include/storage/smgr.h b/src/include/storage/smgr.h
-index 09bd42fcf4b..1ab63e20b0a 100644
+index 09bd42fcf4b..53d271be1ea 100644
 --- a/src/include/storage/smgr.h
 +++ b/src/include/storage/smgr.h
-@@ -76,6 +76,106 @@ typedef SMgrRelationData *SMgrRelation;
+@@ -76,6 +76,107 @@ typedef SMgrRelationData *SMgrRelation;
  
  extern PGDLLIMPORT const PgAioTargetInfo aio_smgr_target_info;
  
@@ -328,9 +363,10 @@ index 09bd42fcf4b..1ab63e20b0a 100644
 + * than the one that started the read.  Therefore the read hook must not raise
 + * ERROR or allocate memory, and may rely only on state set up in _PG_init()
 + * and on shared memory.  For the same reason it receives the relation file
-+ * locator rather than an SMgrRelation.  For a partially successful read, the
-+ * hook only sees the blocks that were actually read; the caller reads the
-+ * rest with another call.
++ * locator rather than an SMgrRelation.  For temporary relations, whose
++ * buffers are private to one backend, it always runs in that backend.  For a
++ * partially successful read, the hook only sees the blocks that were actually
++ * read; the caller reads the rest with another call.
 + */
 +typedef BlockNumber (*smgr_read_hook_type) (RelFileLocatorBackend rlocator,
 +											ForkNumber forknum,

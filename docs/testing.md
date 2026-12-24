@@ -89,7 +89,7 @@ PostgreSQL, applying the patches), with debug builds (assertions enabled).
 ## Where each test lives
 
 - The test module and its tests are part of the patches
-  (`src/test/modules/test_smgr_hooks`, patches `0002`, `0004` and `0006`). It uses
+  (`src/test/modules/test_smgr_hooks`, patches `0002`, `0004`, `0006` and `0007`). It uses
   XOR instead of a cipher, so a failure points at the hooks, not at crypto.
 - The extensions' tests are in `extensions/<name>/t/` and run with
   `make installcheck` against an installed server.
