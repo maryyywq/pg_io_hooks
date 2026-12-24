@@ -42,6 +42,9 @@ This installs the module `pg_page_crypt` and the tool
    openssl rand -hex 64 > /path/to/pg_page_crypt.key
    ```
 
+   Do not keep the file in the data directory: `pg_basebackup` would copy the
+   key into every backup, next to the data it protects.
+
 2. Stop the cluster cleanly and convert it. Take a backup first: the
    conversion is done in place and is not crash safe.
 
@@ -58,7 +61,10 @@ This installs the module `pg_page_crypt` and the tool
 
 The server refuses to start if the cluster has not been converted, if the key
 does not match the one used for conversion, if data checksums are disabled,
-or if an earlier conversion did not finish.
+or if an earlier conversion did not finish. These checks are made by the
+module: a server that does not load it starts on an encrypted or partly
+converted cluster without a warning. So if a conversion was interrupted,
+restore the backup before you start any server.
 
 4. Take a new full backup, and rebuild the standbys that should be encrypted
    from it (see [below](#backups-and-standbys-from-before-the-conversion)).
