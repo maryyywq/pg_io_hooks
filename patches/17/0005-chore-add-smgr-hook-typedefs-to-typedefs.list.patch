@@ -1,7 +1,7 @@
-From 79209d27bde4850c22d4cdebfff232ff3b87f450 Mon Sep 17 00:00:00 2001
+From d15018d0fba6711bbdabdb54c94d6b4fa501fde2 Mon Sep 17 00:00:00 2001
 From: Maria <mk902589@yandex.ru>
 Date: Fri, 13 Nov 2026 00:27:47 +0700
-Subject: [PATCH 5/6] chore: add smgr hook typedefs to typedefs.list
+Subject: [PATCH 5/7] chore: add smgr hook typedefs to typedefs.list
 
 ---
  src/tools/pgindent/typedefs.list | 8 ++++++++

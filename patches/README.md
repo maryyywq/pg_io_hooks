@@ -29,10 +29,10 @@ PostgreSQL 18 introduced asynchronous I/O, and the buffer manager reads with
 therefore also called from an I/O completion callback. See
 [docs/design.md](../docs/design.md#asynchronous-reads-postgresql-18-and-later).
 
-The core change consists only of added lines: 198 on PostgreSQL 17
-(`smgr.h` 142, mostly the comments that define the contract of the hooks,
-and `smgr.c` 56) and 323 on 18 and 19 (`smgr.h` 147, `smgr.c` 172, of which
-about 100 are the completion callback, and 2 lines each in `aio.h` and
+The core change consists only of added lines: 208 on PostgreSQL 17
+(`smgr.h` 143, mostly the comments that define the contract of the hooks,
+and `smgr.c` 65) and 370 on 18 and 19 (`smgr.h` 149, `smgr.c` 217, of which
+about 140 are the completion callbacks, and 2 lines each in `aio.h` and
 `aio_callback.c`); the rest is the test module. With no hook set, each hook
 costs one test of a NULL pointer.
 

@@ -1,7 +1,7 @@
-From bf5267bdf4d4073ad032d0ebedf9e781fd3933f6 Mon Sep 17 00:00:00 2001
+From 75234be92a53058090b37086678855e8507cf9c0 Mon Sep 17 00:00:00 2001
 From: Maria <mk902589@yandex.ru>
 Date: Fri, 13 Nov 2026 00:25:11 +0700
-Subject: [PATCH 3/6] feat(smgr): add create, unlink, truncate, zeroextend and
+Subject: [PATCH 3/7] feat(smgr): add create, unlink, truncate, zeroextend and
  sync hooks
 
 Add notification hooks for relation-level smgr operations:
@@ -10,12 +10,12 @@ smgr_create_hook and smgr_unlink_hook.  They cannot change data and
 chain like the read, write and extend hooks.  smgrdosyncall() calls the
 sync hook itself because it bypasses smgrimmedsync().
 ---
- src/backend/storage/smgr/smgr.c | 28 ++++++++++++++++++++
- src/include/storage/smgr.h      | 47 +++++++++++++++++++++++++++++++++
- 2 files changed, 75 insertions(+)
+ src/backend/storage/smgr/smgr.c | 37 +++++++++++++++++++++++++
+ src/include/storage/smgr.h      | 48 +++++++++++++++++++++++++++++++++
+ 2 files changed, 85 insertions(+)
 
 diff --git a/src/backend/storage/smgr/smgr.c b/src/backend/storage/smgr/smgr.c
-index d20c653b9be..2b16b62aac6 100644
+index d20c653b9be..85d6d70120b 100644
 --- a/src/backend/storage/smgr/smgr.c
 +++ b/src/backend/storage/smgr/smgr.c
 @@ -141,6 +141,11 @@ static dlist_head unpinned_relns;
@@ -30,17 +30,27 @@ index d20c653b9be..2b16b62aac6 100644
  
  /* local function prototypes */
  static void smgrshutdown(int code, Datum arg);
-@@ -416,6 +421,9 @@ void
+@@ -415,7 +420,19 @@ smgrexists(SMgrRelation reln, ForkNumber forknum)
+ void
  smgrcreate(SMgrRelation reln, ForkNumber forknum, bool isRedo)
  {
++	bool		existed = false;
++
++	/*
++	 * WAL replay calls this for every block reference, in case the file does
++	 * not exist.  Tell the hook only about files that are really created.
++	 */
++	if (smgr_create_hook && isRedo)
++		existed = smgrsw[reln->smgr_which].smgr_exists(reln, forknum);
++
  	smgrsw[reln->smgr_which].smgr_create(reln, forknum, isRedo);
 +
-+	if (smgr_create_hook)
++	if (smgr_create_hook && !existed)
 +		smgr_create_hook(reln, forknum, isRedo);
  }
  
  /*
-@@ -448,7 +456,11 @@ smgrdosyncall(SMgrRelation *rels, int nrels)
+@@ -448,7 +465,11 @@ smgrdosyncall(SMgrRelation *rels, int nrels)
  		for (forknum = 0; forknum <= MAX_FORKNUM; forknum++)
  		{
  			if (smgrsw[which].smgr_exists(rels[i], forknum))
@@ -52,7 +62,7 @@ index d20c653b9be..2b16b62aac6 100644
  		}
  	}
  }
-@@ -520,7 +532,11 @@ smgrdounlinkall(SMgrRelation *rels, int nrels, bool isRedo)
+@@ -520,7 +541,11 @@ smgrdounlinkall(SMgrRelation *rels, int nrels, bool isRedo)
  		int			which = rels[i]->smgr_which;
  
  		for (forknum = 0; forknum <= MAX_FORKNUM; forknum++)
@@ -64,7 +74,7 @@ index d20c653b9be..2b16b62aac6 100644
  	}
  
  	pfree(rlocators);
-@@ -569,6 +585,9 @@ void
+@@ -569,6 +594,9 @@ void
  smgrzeroextend(SMgrRelation reln, ForkNumber forknum, BlockNumber blocknum,
  			   int nblocks, bool skipFsync)
  {
@@ -74,7 +84,7 @@ index d20c653b9be..2b16b62aac6 100644
  	smgrsw[reln->smgr_which].smgr_zeroextend(reln, forknum, blocknum,
  											 nblocks, skipFsync);
  
-@@ -781,6 +800,9 @@ smgrtruncate2(SMgrRelation reln, ForkNumber *forknum, int nforks,
+@@ -781,6 +809,9 @@ smgrtruncate2(SMgrRelation reln, ForkNumber *forknum, int nforks,
  		/* Make the cached size is invalid if we encounter an error. */
  		reln->smgr_cached_nblocks[forknum[i]] = InvalidBlockNumber;
  
@@ -84,7 +94,7 @@ index d20c653b9be..2b16b62aac6 100644
  		smgrsw[reln->smgr_which].smgr_truncate(reln, forknum[i],
  											   old_nblocks[i], nblocks[i]);
  
-@@ -819,6 +841,9 @@ smgrtruncate2(SMgrRelation reln, ForkNumber *forknum, int nforks,
+@@ -819,6 +850,9 @@ smgrtruncate2(SMgrRelation reln, ForkNumber *forknum, int nforks,
  void
  smgrregistersync(SMgrRelation reln, ForkNumber forknum)
  {
@@ -94,7 +104,7 @@ index d20c653b9be..2b16b62aac6 100644
  	smgrsw[reln->smgr_which].smgr_registersync(reln, forknum);
  }
  
-@@ -851,6 +876,9 @@ smgrregistersync(SMgrRelation reln, ForkNumber forknum)
+@@ -851,6 +885,9 @@ smgrregistersync(SMgrRelation reln, ForkNumber forknum)
  void
  smgrimmedsync(SMgrRelation reln, ForkNumber forknum)
  {
@@ -105,10 +115,10 @@ index d20c653b9be..2b16b62aac6 100644
  }
  
 diff --git a/src/include/storage/smgr.h b/src/include/storage/smgr.h
-index 4c8b4dcc78b..12cb7971f14 100644
+index 4c8b4dcc78b..404a37cd38d 100644
 --- a/src/include/storage/smgr.h
 +++ b/src/include/storage/smgr.h
-@@ -164,9 +164,56 @@ typedef const void *(*smgr_extend_hook_type) (SMgrRelation reln,
+@@ -164,9 +164,57 @@ typedef const void *(*smgr_extend_hook_type) (SMgrRelation reln,
  											  BlockNumber blocknum,
  											  const void *buffer);
  
@@ -131,7 +141,8 @@ index 4c8b4dcc78b..12cb7971f14 100644
 + * section, so this hook must not allocate memory or raise ERROR.
 + *
 + * smgr_create_hook: called after the storage of a fork has been created.
-+ * "isRedo" is true when called during WAL replay.
++ * "isRedo" is true when called during WAL replay, where the hook is called
++ * only if the file did not exist yet.
 + *
 + * smgr_unlink_hook: called before the files of a fork are removed, once for
 + * every possible fork number whether or not the fork exists.  Unlinking
