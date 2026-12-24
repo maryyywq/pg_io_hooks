@@ -51,6 +51,8 @@ jobs:
         run: WORKDIR=build/19-vanilla APPLY_PATCHES=no scripts/build-postgres.sh
 
       - name: Run the benchmark
+        # With "shell: bash" a failure of bench.sh is not hidden by the pipe.
+        shell: bash
         run: |
           scripts/bench.sh | tee bench.out
           {
