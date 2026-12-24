@@ -281,6 +281,7 @@ check_control(const char *pgdata)
 	int			status;
 	FILE	   *p;
 	bool		clean = false;
+	bool		standby = false;
 	bool		checksums = false;
 
 	find_pg_controldata(prog, sizeof(prog));
@@ -326,7 +327,10 @@ check_control(const char *pgdata)
 		 * crashed, or was a standby ("shut down in recovery") is refused.
 		 */
 		if (strncmp(line, "Database cluster state:", 23) == 0)
+		{
 			clean = strcmp(val, "shut down") == 0;
+			standby = strcmp(val, "shut down in recovery") == 0;
+		}
 		else if (strncmp(line, "Data page checksum version:", 27) == 0)
 			checksums = strcmp(val, "0") != 0;
 		else if (strncmp(line, "Catalog version number:", 23) == 0)
@@ -336,6 +340,8 @@ check_control(const char *pgdata)
 	if (waitpid(pid, &status, 0) != pid || !WIFEXITED(status) || WEXITSTATUS(status) != 0)
 		fatal("%s failed; is \"%s\" a data directory of PostgreSQL %s?",
 			  prog, pgdata, PG_MAJORVERSION);
+	if (standby)
+		fatal("the cluster is a standby, which cannot be converted; build a new one from a base backup of the converted primary");
 	if (!clean)
 		fatal("the cluster was not shut down cleanly; start it and stop it again first");
 	if (catversion[0] == '\0')
