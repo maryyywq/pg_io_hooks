@@ -59,7 +59,7 @@ CONFIGS=(vanilla hooks audit crypt)
 # Unix-domain socket paths are limited to about 100 bytes, so the sockets go
 # to a short temporary directory rather than to $BENCHDIR.
 SOCKDIR="$(mktemp -d /tmp/pg_io_hooks_bench.XXXXXX)"
-trap 'rm -rf "$SOCKDIR"' EXIT
+RUNNING=""
 RESULTS="$BENCHDIR/results.csv"
 KEY="$BENCHDIR/pg_page_crypt.key"
 
@@ -84,12 +84,23 @@ with_bin() {
 pgdata() { echo "$BENCHDIR/$1"; }
 
 start() {
+    RUNNING="$1"
     with_bin "$1" pg_ctl -D "$(pgdata "$1")" -l "$BENCHDIR/$1.log" -w start > /dev/null
 }
 
 stop() {
     with_bin "$1" pg_ctl -D "$(pgdata "$1")" -m fast -w stop > /dev/null
+    RUNNING=""
 }
+
+# Do not leave a server running if the script fails or is interrupted.
+cleanup() {
+    if [ -n "$RUNNING" ]; then
+        with_bin "$RUNNING" pg_ctl -D "$(pgdata "$RUNNING")" -m immediate -w stop > /dev/null 2>&1 || true
+    fi
+    rm -rf "$SOCKDIR"
+}
+trap cleanup EXIT
 
 psql_cmd() {
     local cfg="$1"
@@ -115,7 +126,7 @@ checkpoint_timeout = 30min
 max_connections = $((CLIENTS + 10))
 CONF
     start "$cfg"
-    with_bin "$cfg" pgbench -i -q -s "$SCALE" -h "$SOCKDIR" -p "$PORT" -U postgres postgres > /dev/null 2>&1
+    with_bin "$cfg" pgbench -i -q -s "$SCALE" -h "$SOCKDIR" -p "$PORT" -U postgres postgres > /dev/null 2>> "$BENCHDIR/pgbench.log"
     psql_cmd "$cfg" -U postgres -c "VACUUM ANALYZE" -c "CHECKPOINT"
     stop "$cfg"
 
@@ -142,17 +153,18 @@ calibrate() {
     echo $(((end - start) / 1000000))
 }
 
-# Run pgbench and print the tps.
+# Run pgbench and print the tps.  Fails if pgbench does.
 run_pgbench() {
     local cfg="$1"
     shift
     with_bin "$cfg" pgbench -n -c "$CLIENTS" -j "$CLIENTS" -T "$DURATION" \
-        -h "$SOCKDIR" -p "$PORT" -U postgres "$@" postgres 2> /dev/null |
+        -h "$SOCKDIR" -p "$PORT" -U postgres "$@" postgres 2>> "$BENCHDIR/pgbench.log" |
         sed -n 's/^tps = \([0-9.]*\) .*/\1/p'
 }
 
 mkdir -p "$BENCHDIR"
 chmod 700 "$BENCHDIR"
+: > "$BENCHDIR/pgbench.log"
 
 echo "==> Installing the extensions into $PATCHED_PREFIX"
 for ext in pg_io_audit pg_page_crypt; do
@@ -173,9 +185,12 @@ for round in $(seq 1 "$ROUNDS"); do
         start "$cfg"
         # Read-only (SELECT only), then the default TPC-B-like read-write test.
         calib="$(calibrate)"
-        echo "$cfg,read-only,$round,$(run_pgbench "$cfg" -S),$calib" >> "$RESULTS"
+        # Assigned first: a failure inside the arguments of echo is ignored.
+        tps="$(run_pgbench "$cfg" -S)"
+        echo "$cfg,read-only,$round,$tps,$calib" >> "$RESULTS"
         calib="$(calibrate)"
-        echo "$cfg,read-write,$round,$(run_pgbench "$cfg"),$calib" >> "$RESULTS"
+        tps="$(run_pgbench "$cfg")"
+        echo "$cfg,read-write,$round,$tps,$calib" >> "$RESULTS"
         stop "$cfg"
     done
 done
