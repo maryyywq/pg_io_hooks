@@ -1,7 +1,7 @@
-From 4ccd6a2a17e9c4f5e7653d952c75a789aaebcbf3 Mon Sep 17 00:00:00 2001
+From 0d7e53fa076b07e6e2a4473a92d52fd53eefbf6b Mon Sep 17 00:00:00 2001
 From: Maria <mk902589@yandex.ru>
 Date: Fri, 13 Nov 2026 00:25:11 +0700
-Subject: [PATCH 3/6] feat(smgr): add create, unlink, truncate, zeroextend and
+Subject: [PATCH 3/7] feat(smgr): add create, unlink, truncate, zeroextend and
  sync hooks
 
 Add notification hooks for relation-level smgr operations:
@@ -15,7 +15,7 @@ sync hook itself because it bypasses smgrimmedsync().
  2 files changed, 77 insertions(+)
 
 diff --git a/src/backend/storage/smgr/smgr.c b/src/backend/storage/smgr/smgr.c
-index 050af0f988e..3914d86eb83 100644
+index 112f6279d24..26ef6ee6df2 100644
 --- a/src/backend/storage/smgr/smgr.c
 +++ b/src/backend/storage/smgr/smgr.c
 @@ -166,6 +166,11 @@ static dlist_head unpinned_relns;
@@ -29,8 +29,8 @@ index 050af0f988e..3914d86eb83 100644
 +smgr_unlink_hook_type smgr_unlink_hook = NULL;
  
  /* local function prototypes */
- static PgAioResult smgr_readv_complete(PgAioHandle *ioh,
-@@ -499,6 +504,9 @@ smgrcreate(SMgrRelation reln, ForkNumber forknum, bool isRedo)
+ static PgAioResult smgr_readv_complete_shared(PgAioHandle *ioh,
+@@ -503,6 +508,9 @@ smgrcreate(SMgrRelation reln, ForkNumber forknum, bool isRedo)
  {
  	HOLD_INTERRUPTS();
  	smgrsw[reln->smgr_which].smgr_create(reln, forknum, isRedo);
@@ -40,7 +40,7 @@ index 050af0f988e..3914d86eb83 100644
  	RESUME_INTERRUPTS();
  }
  
-@@ -534,7 +542,11 @@ smgrdosyncall(SMgrRelation *rels, int nrels)
+@@ -538,7 +546,11 @@ smgrdosyncall(SMgrRelation *rels, int nrels)
  		for (forknum = 0; forknum <= MAX_FORKNUM; forknum++)
  		{
  			if (smgrsw[which].smgr_exists(rels[i], forknum))
@@ -52,7 +52,7 @@ index 050af0f988e..3914d86eb83 100644
  		}
  	}
  
-@@ -615,7 +627,11 @@ smgrdounlinkall(SMgrRelation *rels, int nrels, bool isRedo)
+@@ -619,7 +631,11 @@ smgrdounlinkall(SMgrRelation *rels, int nrels, bool isRedo)
  		int			which = rels[i]->smgr_which;
  
  		for (forknum = 0; forknum <= MAX_FORKNUM; forknum++)
@@ -64,7 +64,7 @@ index 050af0f988e..3914d86eb83 100644
  	}
  
  	pfree(rlocators);
-@@ -672,6 +688,9 @@ smgrzeroextend(SMgrRelation reln, ForkNumber forknum, BlockNumber blocknum,
+@@ -676,6 +692,9 @@ smgrzeroextend(SMgrRelation reln, ForkNumber forknum, BlockNumber blocknum,
  {
  	HOLD_INTERRUPTS();
  
@@ -74,7 +74,7 @@ index 050af0f988e..3914d86eb83 100644
  	smgrsw[reln->smgr_which].smgr_zeroextend(reln, forknum, blocknum,
  											 nblocks, skipFsync);
  
-@@ -1043,6 +1062,9 @@ smgrtruncate(SMgrRelation reln, ForkNumber *forknum, int nforks,
+@@ -1078,6 +1097,9 @@ smgrtruncate(SMgrRelation reln, ForkNumber *forknum, int nforks,
  		/* Make the cached size invalid if we encounter an error. */
  		reln->smgr_cached_nblocks[forknum[i]] = InvalidBlockNumber;
  
@@ -84,7 +84,7 @@ index 050af0f988e..3914d86eb83 100644
  		smgrsw[reln->smgr_which].smgr_truncate(reln, forknum[i],
  											   old_nblocks[i], nblocks[i]);
  
-@@ -1082,6 +1104,10 @@ void
+@@ -1117,6 +1139,10 @@ void
  smgrregistersync(SMgrRelation reln, ForkNumber forknum)
  {
  	HOLD_INTERRUPTS();
@@ -95,7 +95,7 @@ index 050af0f988e..3914d86eb83 100644
  	smgrsw[reln->smgr_which].smgr_registersync(reln, forknum);
  	RESUME_INTERRUPTS();
  }
-@@ -1116,6 +1142,10 @@ void
+@@ -1151,6 +1177,10 @@ void
  smgrimmedsync(SMgrRelation reln, ForkNumber forknum)
  {
  	HOLD_INTERRUPTS();
@@ -107,10 +107,10 @@ index 050af0f988e..3914d86eb83 100644
  	RESUME_INTERRUPTS();
  }
 diff --git a/src/include/storage/smgr.h b/src/include/storage/smgr.h
-index 1ab63e20b0a..d974a4e6a7b 100644
+index 53d271be1ea..74b254bfc26 100644
 --- a/src/include/storage/smgr.h
 +++ b/src/include/storage/smgr.h
-@@ -171,10 +171,57 @@ typedef const void *(*smgr_extend_hook_type) (SMgrRelation reln,
+@@ -172,10 +172,57 @@ typedef const void *(*smgr_extend_hook_type) (SMgrRelation reln,
  											  BlockNumber blocknum,
  											  const void *buffer);
  

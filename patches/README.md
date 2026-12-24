@@ -21,6 +21,7 @@ The three series have the same patches and the same hooks API:
 | `0004` | Test of the notification hooks in `test_smgr_hooks` |
 | `0005` | The new types in `src/tools/pgindent/typedefs.list` |
 | `0006` | Test of read hook failures in `test_smgr_hooks` (for every `io_method` on 18 and 19) |
+| `0007` | Test of temporary tables in `test_smgr_hooks` (for every `io_method` on 18 and 19) |
 
 The differences between the versions are in where the read hook is called.
 PostgreSQL 18 introduced asynchronous I/O, and the buffer manager reads with

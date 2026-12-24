@@ -1,0 +1,132 @@
+From 81f2e07b4495abecb7b9ded115da0a42323bd25c Mon Sep 17 00:00:00 2001
+From: Maria <mk902589@yandex.ru>
+Date: Thu, 24 Dec 2026 23:12:31 +0700
+Subject: [PATCH 7/7] test(smgr): cover temporary tables in test_smgr_hooks
+
+Read a temporary table that does not fit into temp_buffers while another
+session reads an ordinary table whose reads the first session has started.
+With io_method = io_uring the second session then completes the reads of
+the temporary table too, and must leave its buffers to their owner.  On
+servers with asynchronous I/O the test runs for every available io_method.
+---
+ src/test/modules/test_smgr_hooks/meson.build  |  1 +
+ .../test_smgr_hooks/t/004_temp_tables.pl      | 95 +++++++++++++++++++
+ 2 files changed, 96 insertions(+)
+ create mode 100644 src/test/modules/test_smgr_hooks/t/004_temp_tables.pl
+
+diff --git a/src/test/modules/test_smgr_hooks/meson.build b/src/test/modules/test_smgr_hooks/meson.build
+index fee8e7d42f6..f55b7226002 100644
+--- a/src/test/modules/test_smgr_hooks/meson.build
++++ b/src/test/modules/test_smgr_hooks/meson.build
+@@ -25,6 +25,7 @@ tests += {
+       't/001_transform.pl',
+       't/002_events.pl',
+       't/003_read_errors.pl',
++      't/004_temp_tables.pl',
+     ],
+   },
+ }
+diff --git a/src/test/modules/test_smgr_hooks/t/004_temp_tables.pl b/src/test/modules/test_smgr_hooks/t/004_temp_tables.pl
+new file mode 100644
+index 00000000000..f5bded96a5b
+--- /dev/null
++++ b/src/test/modules/test_smgr_hooks/t/004_temp_tables.pl
+@@ -0,0 +1,95 @@
++# Copyright (c) 2024, PostgreSQL Global Development Group
++
++# Test the hooks with temporary tables.  Their buffers are in the private
++# memory of one backend, but with io_method = io_uring another backend can
++# complete a read into them, when it waits for a read of a shared buffer that
++# the first backend has started.  The read hook must then not touch the
++# buffers in the other backend.
++
++use strict;
++use warnings FATAL => 'all';
++use PostgreSQL::Test::Cluster;
++use PostgreSQL::Test::Utils;
++use Test::More;
++
++# Each round needs a table that is not in shared buffers yet.
++my $rounds = 5;
++
++# Reads of single blocks, far ahead of the scan, so that many are in progress
++# at the same time.
++my $node = PostgreSQL::Test::Cluster->new('temp_tables');
++$node->init(extra => ['--data-checksums']);
++$node->append_conf(
++	'postgresql.conf', qq{
++shared_preload_libraries = 'test_smgr_hooks'
++effective_io_concurrency = 64
++io_combine_limit = 1
++shared_buffers = 64MB
++synchronize_seqscans = off
++autovacuum = off
++});
++$node->start;
++$node->safe_psql('postgres',
++	"CREATE TABLE s$_ AS SELECT g AS id, repeat('s', 500) AS v FROM generate_series(1, 8000) g")
++  foreach (1 .. $rounds);
++# Set the hint bits now, so that the scans below only read.
++$node->safe_psql('postgres', "VACUUM s$_") foreach (1 .. $rounds);
++
++# io_method exists since PostgreSQL 18; io_uring only if built with liburing.
++my @methods = (undef);
++if ($node->pg_version >= 18)
++{
++	@methods = split /,/, $node->safe_psql('postgres',
++		"SELECT array_to_string(enumvals, ',') FROM pg_settings WHERE name = 'io_method'");
++}
++
++foreach my $method (@methods)
++{
++	my $name = defined $method ? "io_method=$method" : 'synchronous I/O';
++
++	# A restart empties shared buffers.
++	$node->append_conf('postgresql.conf', "io_method = $method") if defined $method;
++	$node->restart;
++	my $log_offset = -s $node->logfile;
++
++	# Much larger than temp_buffers, so that it is written out and read back.
++	my $session = $node->background_psql('postgres', on_error_stop => 0);
++	$session->query_safe(q{
++SET temp_buffers = '8MB';
++CREATE TEMP TABLE t AS SELECT g AS id, repeat('t', 500) AS v FROM generate_series(1, 60000) g;
++BEGIN;
++DECLARE ct CURSOR FOR SELECT * FROM t;
++MOVE 3000 FROM ct;
++});
++
++	# Leave reads of both tables unfinished in the session, and read the
++	# ordinary table in another one.
++	my $total = 0;
++	foreach my $i (1 .. $rounds)
++	{
++		# After a crash the session is gone; the checks below report it.
++		eval {
++			$session->query("DECLARE c$i CURSOR FOR SELECT * FROM s$i; MOVE 3000 FROM c$i;");
++			$session->query("MOVE 15 FROM c$i; MOVE 15 FROM ct; MOVE 15 FROM c$i;");
++		};
++		my ($ret, $stdout) = $node->psql('postgres', "SELECT sum(id) FROM s$i");
++		last if $ret != 0;
++		$total += $stdout;
++	}
++	is($total, $rounds * 32004000, "$name: another session reads the ordinary tables");
++
++	# Reads the rest of the table through the cursor, then all of it.
++	my $result = eval {
++		$session->query('MOVE ALL FROM ct; COMMIT;');
++		$session->query('SELECT count(*), sum(id) FROM t;');
++	};
++	is($result, '60000|1800030000', "$name: the temporary table is read correctly");
++	eval { $session->quit; };
++
++	unlike(slurp_file($node->logfile, $log_offset), qr/was terminated by signal/,
++		"$name: no process crashed");
++}
++
++$node->stop;
++
++done_testing();
+-- 
+2.53.0
+

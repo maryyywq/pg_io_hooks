@@ -1,7 +1,7 @@
-From 0cae1e74b3890c39f0cf686711092aea5de0f590 Mon Sep 17 00:00:00 2001
+From 64961deebed0a78b05f4ec68b6137bcb282d9e75 Mon Sep 17 00:00:00 2001
 From: Maria <mk902589@yandex.ru>
 Date: Fri, 13 Nov 2026 00:25:11 +0700
-Subject: [PATCH 4/6] test(smgr): cover notification hooks in test_smgr_hooks
+Subject: [PATCH 4/7] test(smgr): cover notification hooks in test_smgr_hooks
 
 Add the test_smgr_hooks.log_events GUC, which logs relation-level smgr
 events of user relations, and a TAP test that checks every notification
