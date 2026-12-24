@@ -258,9 +258,14 @@ $busy->start;
 $busy->safe_psql('postgres', 'CREATE TABLE t AS SELECT g AS id FROM generate_series(1, 2000000) g');
 $busy->stop;
 my $lock = $busy->data_dir . '/postmaster.pid';
-my $tool = IPC::Run::start(
-	['pg_page_crypt_convert', '--encrypt', '-D', $busy->data_dir, '--key-file', $key],
-	'>', \my $tool_out, '2>', \my $tool_err);
+# Ignore hangups in the tool, like nohup does.
+my ($tool, $tool_out, $tool_err);
+{
+	local $SIG{HUP} = 'IGNORE';
+	$tool = IPC::Run::start(
+		['pg_page_crypt_convert', '--encrypt', '-D', $busy->data_dir, '--key-file', $key],
+		'>', \$tool_out, '2>', \$tool_err);
+}
 for (1 .. 100 * $PostgreSQL::Test::Utils::timeout_default)
 {
 	last if -s $lock;
@@ -273,8 +278,11 @@ like(slurp_file($busy->logfile), qr/lock file "postmaster.pid" already exists/,
 	'the error mentions the lock file');
 command_fails_like(['pg_page_crypt_convert', '--encrypt', '-D', $busy->data_dir, '--key-file', $key],
 	qr/another run of this tool is active/, 'a second run of the tool is refused');
+# If the tool did not ignore the hangup, it would die as soon as it continues.
+kill 'HUP', $tool_pid;
 kill 'CONT', $tool_pid;
-ok($tool->finish, 'the tool finishes its work') or diag $tool_err;
+ok($tool->finish, 'the tool finishes its work despite a hangup, if hangups were ignored')
+  or diag $tool_err;
 ok(!-e $lock, 'the tool removes its lock file');
 
 done_testing();
