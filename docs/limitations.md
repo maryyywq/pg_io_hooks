@@ -67,7 +67,10 @@ noted, deliberate.
     `ALTER DATABASE ... SET TABLESPACE`) without decrypting them.
 - **Conversion is offline and not crash safe.** The cluster must be shut down
   cleanly; the tool works in place, so take a backup first. An interrupted
-  conversion leaves a marker file, and the server refuses to start.
+  conversion leaves a marker file. Only the module checks it: a server that
+  does not load `pg_page_crypt` starts on the partly converted cluster. While
+  the tool is running no server can start, because the tool holds
+  `postmaster.pid`.
 - **The conversion needs valid pages.** The tool checks the page headers and
   checksums of all files first and refuses to start if one is wrong, both for
   `--encrypt` and for `--decrypt`. There is no option to skip damaged pages.

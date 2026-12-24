@@ -31,7 +31,9 @@
  *
  * The conversion is done in place and is not crash safe: take a backup
  * first.  While it runs, a marker file stays in PGDATA; if the tool is
- * interrupted, the marker remains and the server refuses to start.
+ * interrupted, the marker remains and the server refuses to start if it loads
+ * the extension.  The tool also holds the lock file of the server, so that no
+ * server can start meanwhile, with or without the extension.
  *
  * The tool deliberately uses little of PostgreSQL: apart from standard C,
  * POSIX and OpenSSL, only the page checksum code, which the server provides as
@@ -48,6 +50,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <getopt.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -79,6 +82,9 @@ static uint64_t bad_files = 0;	/* files with invalid pages */
  * reports.
  */
 static char tablespace_version_dir[64];
+
+/* Our lock file in the data directory; empty while we do not hold it */
+static char lock_path[MAXPATH];
 
 /* What to do with each relation file: check_file() or convert_file() */
 typedef void (*RelFileFunc) (const char *path, uint32_t relnumber,
@@ -112,6 +118,61 @@ fatal(const char *fmt, ...)
 	va_end(ap);
 	fprintf(stderr, "\n");
 	exit(1);
+}
+
+/* Remove our lock file, if we hold it.  Also called from a signal handler. */
+static void
+remove_lock_file(void)
+{
+	if (lock_path[0] != '\0')
+		unlink(lock_path);
+	lock_path[0] = '\0';
+}
+
+/* Remove the lock file, then die from the signal as usual. */
+static void
+handle_signal(int signo)
+{
+	remove_lock_file();
+	signal(signo, SIG_DFL);
+	raise(signo);
+}
+
+/*
+ * Lock the data directory with postmaster.pid, the lock file of the server.
+ * This fails if a server is running, and keeps one from starting while the
+ * tool works: it would read and write files in the wrong form.
+ *
+ * The server refuses to start if the process named in the file is alive, and
+ * otherwise removes the file.  The process ID is negative, as in the lock
+ * file of a single-user server; so pg_ctl does not take this process for a
+ * postmaster and does not send signals to it.
+ */
+static void
+create_lock_file(const char *pgdata)
+{
+	char		path[MAXPATH];
+	char		buf[32];
+	int			fd;
+	int			len;
+
+	snprintf(path, sizeof(path), "%s/postmaster.pid", pgdata);
+	fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+	if (fd < 0 && errno == EEXIST)
+		fatal("found the lock file \"%s\": the server or another run of this tool is active; if none is, remove the file",
+			  path);
+	if (fd < 0)
+		fatal("could not create lock file \"%s\": %s", path, strerror(errno));
+
+	strcpy(lock_path, path);
+	atexit(remove_lock_file);
+	signal(SIGINT, handle_signal);
+	signal(SIGTERM, handle_signal);
+	signal(SIGHUP, handle_signal);
+
+	len = snprintf(buf, sizeof(buf), "-%d\n", (int) getpid());
+	if (write(fd, buf, len) != len || close(fd) != 0)
+		fatal("could not write lock file \"%s\": %s", path, strerror(errno));
 }
 
 static bool
@@ -725,9 +786,7 @@ main(int argc, char **argv)
 		line[strcspn(line, "\n")] = '\0';
 	if (strcmp(line, PG_MAJORVERSION) != 0)
 		fatal("\"%s\" is not a PostgreSQL %s data directory", pgdata, PG_MAJORVERSION);
-	snprintf(path, sizeof(path), "%s/postmaster.pid", pgdata);
-	if (file_exists(path))
-		fatal("the server is running (found \"%s\")", path);
+	create_lock_file(pgdata);
 
 	checksums = check_control(pgdata);
 
