@@ -151,6 +151,7 @@ handle_signal(int signo)
 static void
 create_lock_file(const char *pgdata)
 {
+	static const int signals[] = {SIGINT, SIGTERM, SIGHUP};
 	char		path[MAXPATH];
 	char		buf[32];
 	int			fd;
@@ -166,9 +167,16 @@ create_lock_file(const char *pgdata)
 
 	strcpy(lock_path, path);
 	atexit(remove_lock_file);
-	signal(SIGINT, handle_signal);
-	signal(SIGTERM, handle_signal);
-	signal(SIGHUP, handle_signal);
+
+	/*
+	 * Leave ignored signals ignored: under nohup, for example, a hangup must
+	 * not interrupt the conversion.
+	 */
+	for (int i = 0; i < (int) lengthof(signals); i++)
+	{
+		if (signal(signals[i], handle_signal) == SIG_IGN)
+			signal(signals[i], SIG_IGN);
+	}
 
 	len = snprintf(buf, sizeof(buf), "-%d\n", (int) getpid());
 	if (write(fd, buf, len) != len || close(fd) != 0)
