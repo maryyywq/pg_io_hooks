@@ -50,12 +50,16 @@ trap 'rm -f "$typedefs"' EXIT
 cat "$SRC/src/tools/pgindent/typedefs.list" "$ROOT/extensions/typedefs.list" > "$typedefs"
 
 # Run pgindent in diff mode; any output means the files are not formatted.
-# Returns non-zero in that case.
+# Returns non-zero in that case, and also if pgindent itself fails.
 pgindent_check() {
     local name="$1"
     shift
     local out
-    out="$("$SRC/src/tools/pgindent/pgindent" --typedefs="$typedefs" --diff "$@")"
+    # Not left to "set -e", which is off in a function called before "||".
+    if ! out="$("$SRC/src/tools/pgindent/pgindent" --typedefs="$typedefs" --diff "$@")"; then
+        echo "--> $name: pgindent FAILED"
+        return 1
+    fi
     if [ -n "$out" ]; then
         echo "--> $name: pgindent would change:"
         echo "$out"
