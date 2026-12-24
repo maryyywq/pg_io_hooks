@@ -654,7 +654,6 @@ main(int argc, char **argv)
 		{"key-file", required_argument, NULL, 'k'},
 		{"encrypt", no_argument, NULL, 1},
 		{"decrypt", no_argument, NULL, 2},
-		{"help", no_argument, NULL, '?'},
 		{NULL, 0, NULL, 0}
 	};
 	const char *pgdata = getenv("PGDATA");
@@ -671,8 +670,18 @@ main(int argc, char **argv)
 	PageCryptState state;
 	bool		checksums;
 
-	/* ---- Command line ---- */
-	while ((c = getopt_long(argc, argv, "D:k:?", long_options, NULL)) != -1)
+	/*
+	 * ---- Command line ----
+	 *
+	 * As in the tools of PostgreSQL, help is recognized only as the first
+	 * argument, because getopt_long() returns '?' for errors too.
+	 */
+	if (argc > 1 && (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-?") == 0))
+	{
+		usage();
+		return 0;
+	}
+	while ((c = getopt_long(argc, argv, "D:k:", long_options, NULL)) != -1)
 	{
 		switch (c)
 		{
@@ -689,10 +698,19 @@ main(int argc, char **argv)
 				mode = c;
 				break;
 			default:
-				usage();
-				return c == '?' && optopt == 0 ? 0 : 1;
+				/* getopt_long() has already printed the error */
+				fprintf(stderr, "Try \"%s --help\" for more information.\n", progname);
+				return 1;
 		}
 	}
+
+	/*
+	 * A data directory given without -D must not be ignored: the tool would
+	 * convert the cluster in PGDATA instead.
+	 */
+	if (optind < argc)
+		fatal("too many command-line arguments (first is \"%s\"); use -D for the data directory",
+			  argv[optind]);
 	if (mode == 0 || pgdata == NULL || keyfile == NULL)
 	{
 		usage();
