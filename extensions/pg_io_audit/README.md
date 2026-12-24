@@ -117,12 +117,16 @@ ORDER BY seq;
   process.
 - Counts are requests seen by the hooks, taken after the previous hook has
   run; an operation that later fails in the file system is still counted.
+  `read` and `create` are counted after the operation.
 - `unlink` counts relations (it is recorded for the main fork only), because
   the hook is invoked for every fork number whether or not the fork exists.
 - `create` and `unlink` do not count files of whole databases that are
   copied or removed at once: `CREATE DATABASE ... STRATEGY = FILE_COPY`,
   `ALTER DATABASE ... SET TABLESPACE`, `DROP DATABASE`. These commands work
   on directories without the storage manager.
+- `immedsync` and `registersync` do not include the syncs of a checkpoint for
+  ordinary writes, because these do not pass through the hooks. See
+  `pg_stat_io` for them.
 - The trace is best effort. Entries that are being written when the trace is
   read are skipped. If the ring is much smaller than the number of concurrent
   writers, an entry can, rarely, contain fields of two events.

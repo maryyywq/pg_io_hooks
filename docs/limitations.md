@@ -6,9 +6,9 @@ noted, deliberate.
 ## The hooks
 
 - **PostgreSQL 17, 18 and 19 only.** The patches for each version apply to
-  the base commit named in [patches/README.md](../patches/README.md) (a
-  `REL_17_12`, `REL_18_7` and `REL_19_0`); other minor releases
-  may need a rebase.
+  the base commit named in [patches/README.md](../patches/README.md)
+  (`REL_17_12`, `REL_18_7` and `REL_19_0`); other minor releases may need a
+  rebase.
 - **The read hook cannot raise errors and runs in other processes.** On
   PostgreSQL 18 and later it runs in an I/O completion callback (critical
   section, possibly an I/O worker or another backend); see
@@ -123,8 +123,9 @@ it reads it.
 - Counters live in shared memory and start from zero at each server start,
   and again when the server reinitializes after a crash of a server process.
 - Counts are requests seen by the hooks, taken before the file system
-  operation, which may still fail. The exception are reads: the read hook
-  runs after the read, so they count the blocks actually read. On
+  operation, which may still fail. The exceptions are `create`, which is
+  counted after the file was created, and reads: the read hook runs after the
+  read, so they count the blocks actually read. On
   PostgreSQL 18 and later it runs when an asynchronous read completes, so the
   `pid` in the trace is that of the process that completed the read (for
   example an I/O worker), not necessarily the one that asked for the data.
@@ -137,4 +138,6 @@ it reads it.
   read are skipped. In the rare case that the ring wraps around while a slow
   writer is still filling a slot (a ring much smaller than the number of
   concurrent writers), an entry can contain fields of two events.
+- `immedsync` and `registersync` do not include the syncs of a checkpoint for
+  ordinary writes, which happen below the hooks; `pg_stat_io` counts them.
 - Only relation files are seen, not the WAL, SLRU or temporary files.
