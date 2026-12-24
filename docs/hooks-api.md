@@ -203,6 +203,9 @@ typedef void (*smgr_unlink_hook_type) (RelFileLocatorBackend rlocator,
 - **`smgr_sync_hook`** is called before a fork is synced. `immediate` is true
   for a sync that happens now (`smgrimmedsync()`, and `smgrdosyncall()`) and
   false for one queued for the next checkpoint (`smgrregistersync()`).
+  Ordinary writes are not reported here: `md.c` queues their files for the
+  next checkpoint by itself, and the checkpointer syncs them without going
+  through `smgr.c`.
 - **`smgr_truncate_hook`** is called before a fork is truncated from
   `old_nblocks` to `nblocks` blocks. `smgrtruncate2()` (`smgrtruncate()` from
   PostgreSQL 18 on) normally runs inside a
