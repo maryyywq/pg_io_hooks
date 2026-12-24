@@ -57,6 +57,8 @@ $primary->wait_for_catchup($standby);
 is($standby->safe_psql('postgres', 'SELECT count(*), min(id) FROM t'), '100000|-1',
 	'a plaintext standby follows the encrypted primary');
 $standby->stop;
+command_fails_like(['pg_page_crypt_convert', '--encrypt', '-D', $standby->data_dir, '--key-file', $key],
+	qr/is a standby, which cannot be converted/, 'the tool refuses a standby');
 
 # ---- Full and incremental backup after the conversion ----
 sub incremental_backup
