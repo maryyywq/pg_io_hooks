@@ -74,8 +74,12 @@ refuses to start, and nothing is lost yet: run
 `pg_page_crypt_convert --decrypt` (it works without checksums), then
 `pg_checksums --enable`, then `pg_page_crypt_convert --encrypt`.
 
-The tool needs `pg_controldata` in `PATH`, and refuses to run if the server
-is running or was not shut down cleanly. Before it changes anything, it
+The tool uses the `pg_controldata` installed next to it, or else the one in
+`PATH`. It refuses to run if the server is running or was not shut down
+cleanly. While it works it holds `postmaster.pid`, the lock file of the
+server, so no server can start on the cluster. If the tool is killed with
+`SIGKILL`, the file remains; the server removes it at the next start, but
+before another run of the tool you have to remove it yourself. Before it changes anything, it
 reads all files, and stops if one cannot be converted, if a page is not valid
 (its header or checksum is wrong), or if a tablespace is not available (for
 example because its file system is not mounted). So the tool reads the data

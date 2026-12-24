@@ -8,6 +8,8 @@
 use strict;
 use warnings FATAL => 'all';
 use File::Path qw(make_path);
+use IPC::Run;
+use Time::HiRes qw(usleep);
 use PostgreSQL::Test::Cluster;
 use PostgreSQL::Test::Utils;
 use Test::More;
@@ -247,5 +249,32 @@ $mixed->command_ok(['psql', '--no-psqlrc', '--quiet', '--file', "$tmp/t.sql", 'p
 	'the dump is restored');
 is($mixed->safe_psql('postgres', 'SELECT sum(id) FROM t'), '12502500', 'the old rows are saved');
 $mixed->stop;
+
+# ---- No server can start while the tool is working ----
+my $busy = PostgreSQL::Test::Cluster->new('busy');
+$busy->init(extra => ['--data-checksums']);
+$busy->start;
+# Large enough that the tool is still running when it is stopped below.
+$busy->safe_psql('postgres', 'CREATE TABLE t AS SELECT g AS id FROM generate_series(1, 2000000) g');
+$busy->stop;
+my $lock = $busy->data_dir . '/postmaster.pid';
+my $tool = IPC::Run::start(
+	['pg_page_crypt_convert', '--encrypt', '-D', $busy->data_dir, '--key-file', $key],
+	'>', \my $tool_out, '2>', \my $tool_err);
+for (1 .. 100 * $PostgreSQL::Test::Utils::timeout_default)
+{
+	last if -s $lock;
+	usleep(10_000);
+}
+my ($tool_pid) = slurp_file($lock) =~ /^-(\d+)$/m;
+kill 'STOP', $tool_pid or die "could not stop the tool: $!";
+ok(!$busy->start(fail_ok => 1), 'the server does not start while the tool is working');
+like(slurp_file($busy->logfile), qr/lock file "postmaster.pid" already exists/,
+	'the error mentions the lock file');
+command_fails_like(['pg_page_crypt_convert', '--encrypt', '-D', $busy->data_dir, '--key-file', $key],
+	qr/another run of this tool is active/, 'a second run of the tool is refused');
+kill 'CONT', $tool_pid;
+ok($tool->finish, 'the tool finishes its work') or diag $tool_err;
+ok(!-e $lock, 'the tool removes its lock file');
 
 done_testing();
