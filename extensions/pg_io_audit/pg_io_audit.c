@@ -404,10 +404,14 @@ audit_unlink_hook(RelFileLocatorBackend rlocator, ForkNumber forknum,
 void
 _PG_init(void)
 {
-	/* Shared memory can only be reserved at server start. */
+	/*
+	 * Shared memory can only be reserved at server start.  Loaded later, the
+	 * module does nothing, and its functions report an error.  It is not an
+	 * error to load it, so that CREATE EXTENSION and pg_upgrade, which loads
+	 * all libraries that the old cluster uses, work without the setting.
+	 */
 	if (!process_shared_preload_libraries_in_progress)
-		ereport(ERROR,
-				(errmsg("pg_io_audit must be loaded via shared_preload_libraries")));
+		return;
 
 	/*
 	 * Counting can be switched off with a configuration reload, without a

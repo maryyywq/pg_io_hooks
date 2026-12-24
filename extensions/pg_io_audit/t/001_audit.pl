@@ -81,5 +81,15 @@ is($ret, 0, 'pg_monitor can read the statistics');
 ($ret, $out, $err) = $node->psql('postgres', 'SELECT pg_io_audit_reset()', extra_params => ['-U', 'app']);
 isnt($ret, 0, 'pg_monitor cannot reset');
 
+# Without shared_preload_libraries the library can be loaded, as pg_upgrade
+# does, but there is no data.
+$node->append_conf('postgresql.conf', "shared_preload_libraries = ''");
+$node->restart;
+$node->safe_psql('postgres', 'DROP EXTENSION pg_io_audit');
+($ret, $out, $err) = $node->psql('postgres', 'CREATE EXTENSION pg_io_audit');
+is($ret, 0, 'the extension can be created without shared_preload_libraries');
+($ret, $out, $err) = $node->psql('postgres', 'SELECT * FROM pg_io_audit_stats');
+like($err, qr/must be loaded via shared_preload_libraries/, 'the views then report an error');
+
 $node->stop;
 done_testing();
