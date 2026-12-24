@@ -1,4 +1,4 @@
-From 10c95e36e98a72871ad80e82a61db8cdf15ffa97 Mon Sep 17 00:00:00 2001
+From b9ee6ae16819ba2b3b98e2c1ce221fd8ad25362d Mon Sep 17 00:00:00 2001
 From: Maria <mk902589@yandex.ru>
 Date: Sun, 22 Nov 2026 21:32:06 +0700
 Subject: [PATCH 6/7] test(smgr): cover read hook failures in test_smgr_hooks

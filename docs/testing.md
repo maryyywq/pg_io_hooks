@@ -61,7 +61,7 @@ it for every version.
 |------|-------:|---------------|
 | PostgreSQL regression suite (`make check`) | 229 / 235 / 243 | the patched server, with no hook set, passes the standard tests (17 / 18 / 19) |
 | `test_smgr_hooks`, `t/001_transform.pl` | 10 | read, write and extend hooks: data is stored transformed, read back correctly, survives a restart and crash recovery, and is rejected when the module is not loaded |
-| `test_smgr_hooks`, `t/002_events.pl` | 9 | the notification hooks (create, zeroextend, sync, truncate, unlink) are called; WAL replay calls the create hook only for files that it really creates |
+| `test_smgr_hooks`, `t/002_events.pl` | 10 | the notification hooks (create, zeroextend, sync, truncate, unlink) are called; WAL replay calls the create hook only for files that it really creates, and still has existing files synced by the next checkpoint |
 | `test_smgr_hooks`, `t/003_read_errors.pl` | 3 / 12 | a failure reported by the read hook fails the read with an error, and the data is read again once the hook succeeds; on 18 and 19 for each `io_method` (17 / 18 and 19) |
 | `test_smgr_hooks`, `t/004_temp_tables.pl` | 3 / 9 | a temporary table is read correctly, and nothing crashes, while another session waits for reads of the same backend; on 18 and 19 for each `io_method` (17 / 18 and 19) |
 | `pg_io_audit`, `t/001_audit.pl` | 17 | counters, trace, reset, privileges and loading without `shared_preload_libraries` |
@@ -78,9 +78,9 @@ In total, per run of `scripts/run-tests.sh`:
 
 | PostgreSQL | Regression suite | Other checks | Total |
 |------------|-----------------:|-------------:|------:|
-| 17 | 229 | 246 | 475 |
-| 18 | 235 | 3 × 261 (`sync`, `worker`, `io_uring`) | 1018 |
-| 19 | 243 | 3 × 261 (`sync`, `worker`, `io_uring`) | 1026 |
+| 17 | 229 | 247 | 476 |
+| 18 | 235 | 3 × 262 (`sync`, `worker`, `io_uring`) | 1021 |
+| 19 | 243 | 3 × 262 (`sync`, `worker`, `io_uring`) | 1029 |
 
 The upgrade test runs separately (see below) and has 14 checks for each
 pair of versions.

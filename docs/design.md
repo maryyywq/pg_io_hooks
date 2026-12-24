@@ -21,8 +21,8 @@ shows with two extensions that they are enough:
 
 ## Goals and constraints
 
-- **Minimal, localized patch.** Only the storage manager changes: 208 added
-  lines in `smgr.h` and `smgr.c` on PostgreSQL 17, and 370 on 18 and 19, where
+- **Minimal, localized patch.** Only the storage manager changes: 219 added
+  lines in `smgr.h` and `smgr.c` on PostgreSQL 17, and 381 on 18 and 19, where
   asynchronous reads need a completion callback (about half are comments).
 - **No behavior change by default.** With no hook set, the server does the
   same as before. The cost is a test of a NULL pointer per call.

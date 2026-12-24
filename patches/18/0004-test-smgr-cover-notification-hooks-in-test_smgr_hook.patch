@@ -1,4 +1,4 @@
-From 0436466f2f2310c8bc91c85c2462a779fad58746 Mon Sep 17 00:00:00 2001
+From b133691ac84c1465f88c5c31b6076a83359cacc3 Mon Sep 17 00:00:00 2001
 From: Maria <mk902589@yandex.ru>
 Date: Fri, 13 Nov 2026 00:25:11 +0700
 Subject: [PATCH 4/7] test(smgr): cover notification hooks in test_smgr_hooks
@@ -7,10 +7,10 @@ Add the test_smgr_hooks.log_events GUC, which logs relation-level smgr
 events of user relations, and a TAP test that checks every notification
 hook is called.
 ---
- src/test/modules/test_smgr_hooks/meson.build  |  1 +
- .../modules/test_smgr_hooks/t/002_events.pl   | 92 ++++++++++++++++++
- .../modules/test_smgr_hooks/test_smgr_hooks.c | 97 +++++++++++++++++++
- 3 files changed, 190 insertions(+)
+ src/test/modules/test_smgr_hooks/meson.build  |   1 +
+ .../modules/test_smgr_hooks/t/002_events.pl   | 115 ++++++++++++++++++
+ .../modules/test_smgr_hooks/test_smgr_hooks.c |  97 +++++++++++++++
+ 3 files changed, 213 insertions(+)
  create mode 100644 src/test/modules/test_smgr_hooks/t/002_events.pl
 
 diff --git a/src/test/modules/test_smgr_hooks/meson.build b/src/test/modules/test_smgr_hooks/meson.build
@@ -27,10 +27,10 @@ index ce39b4cabbf..90786dce3f5 100644
  }
 diff --git a/src/test/modules/test_smgr_hooks/t/002_events.pl b/src/test/modules/test_smgr_hooks/t/002_events.pl
 new file mode 100644
-index 00000000000..b8287986792
+index 00000000000..32bbe41e3c9
 --- /dev/null
 +++ b/src/test/modules/test_smgr_hooks/t/002_events.pl
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,115 @@
 +# Copyright (c) 2025, PostgreSQL Global Development Group
 +
 +# Test the smgr notification hooks (create, zeroextend, sync, truncate,
@@ -120,6 +120,29 @@ index 00000000000..b8287986792
 +	'create hook is not called by WAL replay for an existing file');
 +is($node->safe_psql('postgres', 'SELECT count(*) FROM redo1'),
 +	'5000', 'the lost file is restored');
++
++# WAL replay must also register an existing file to be synced by the next
++# checkpoint, even if the create hook is set.  Nothing but the replay of their
++# creation touches these empty tables.  Files are synced, and counted in the
++# log, only with fsync = on.
++$node->append_conf('postgresql.conf', qq{
++fsync = on
++log_checkpoints = on
++});
++$node->safe_psql('postgres', 'CHECKPOINT');
++$node->safe_psql('postgres', q{
++DO $$ BEGIN
++	FOR i IN 1..200 LOOP
++		EXECUTE format('CREATE TABLE empty%s (id int)', i);
++	END LOOP;
++END $$});
++$node->stop('immediate');
++$log_offset = -s $node->logfile;
++$node->start;
++$log = slurp_file($node->logfile, $log_offset);
++my ($synced) = $log =~ /checkpoint complete: .*sync files=(\d+)/;
++cmp_ok($synced // 0, '>=', 200,
++	'files found by WAL replay are synced by the next checkpoint');
 +
 +$node->stop;
 +done_testing();
