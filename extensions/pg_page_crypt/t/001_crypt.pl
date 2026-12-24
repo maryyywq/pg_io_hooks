@@ -53,6 +53,14 @@ ok(raw_has_marker($datadir, $t_path), 'baseline: the table file is plaintext');
 # checks below; first a wrong invocation.
 command_fails(['pg_page_crypt_convert', '--encrypt', '-D', $datadir],
 	'the tool needs a key file');
+command_ok(['pg_page_crypt_convert', '--help'], 'the tool shows its help');
+command_fails_like(['pg_page_crypt_convert', '--encript', '-D', $datadir, '--key-file', $key],
+	qr/unrecognized option/, 'the tool fails for an unknown option');
+{
+	local $ENV{PGDATA} = $datadir;
+	command_fails_like(['pg_page_crypt_convert', '--encrypt', '--key-file', $key, "$tmp/other"],
+		qr/too many command-line arguments/, 'the tool does not ignore a directory given without -D');
+}
 
 command_ok(['pg_page_crypt_convert', '--encrypt', '-D', $datadir, '--key-file', $key],
 	'encrypt the cluster');
