@@ -15,6 +15,10 @@ PG_CONFIG ?= pg_config
 PGXS := $(shell $(PG_CONFIG) --pgxs)
 include $(PGXS)
 
+# The module and the tool must agree on the format, so rebuild both when the
+# shared header changes.
+pg_page_crypt.o pg_page_crypt_convert.o: page_cipher.h
+
 # Fail early with a clear message if the OpenSSL headers are missing, instead
 # of a compiler error in the middle of the build.  Not for "make clean".
 ifeq ($(filter clean distclean,$(MAKECMDGOALS)),)
